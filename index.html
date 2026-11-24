@@ -214,7 +214,16 @@ textarea{min-height:70px;resize:vertical}
 .modal h2{font-size:1.25rem;font-weight:600}
 .modal .cerrar{background:none;border:none;font-size:1.4rem;cursor:pointer;color:var(--muted);line-height:1}
 .modal .sub{color:var(--muted);font-size:.84rem;margin-bottom:10px}
-.modal .pie{display:flex;gap:8px;justify-content:flex-end;margin-top:18px}
+.modal .pie{display:flex;gap:8px;justify-content:flex-end;margin-top:18px;flex-wrap:wrap}
+.modal .caja.ancha{max-width:900px}
+.ev-tabs{display:flex;gap:6px;flex-wrap:wrap;margin:12px 0 8px}
+.ev-tabs button{border:1px solid var(--line);background:#fff;border-radius:8px;padding:6px 10px;font-size:.8rem;cursor:pointer;max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ev-tabs button.on{border-color:var(--terra);color:var(--terra);font-weight:600}
+.ev-vista{background:#fff;border:1px solid var(--line);border-radius:10px;min-height:200px;display:flex;align-items:center;justify-content:center;overflow:hidden}
+.ev-vista img{max-width:100%;max-height:65vh;display:block}
+.ev-vista iframe{width:100%;height:65vh;border:0}
+.ev-vista .msg{padding:24px;text-align:center;color:var(--muted);font-size:.88rem}
+.ev-abrir{font-size:.8rem;margin-top:6px;text-align:right}
 .modal .seccion{margin-top:18px}
 .modal .seccion h3{font-size:.9rem;font-weight:600;margin-bottom:8px;display:flex;justify-content:space-between;align-items:center}
 .dato{display:flex;justify-content:space-between;gap:12px;padding:7px 0;border-bottom:1px solid var(--line);font-size:.86rem}
@@ -620,7 +629,7 @@ async function api(accion, datos){
 /* ───── sesión ───── */
 function cerrarSesion(){
   if (token) fetch(API_URL, { method:'POST', headers:{'Content-Type':'text/plain;charset=utf-8'}, body: JSON.stringify({ accion:'logout', token }) }).catch(()=>{});
-  token = null; sesion = null; dir = null; cat = null; liqSel = null; liqCache = {}; liqPend = {};
+  token = null; sesion = null; dir = null; cat = null; liqSel = null; liqCache = {}; liqPend = {}; limpiarEvCache();
   try { Object.keys(localStorage).filter(k => k.indexOf('blumos_') === 0).forEach(k => localStorage.removeItem(k)); } catch(e){}
   $('vApp').classList.add('oculto'); $('vLogin').classList.remove('oculto');
 }
@@ -981,12 +990,78 @@ function pintarBandeja(movs){
     if (admin && m.estado==='Por verificar') acc = '<button class="btn sec chico" data-obs="'+esc(m.id)+'">Observar</button><button class="btn rojo chico" data-anu="'+esc(m.id)+'">Anular</button>';
     if (puedeCorregir(m)) acc += '<button class="btn sec chico" data-ed="'+esc(m.id)+'">Corregir</button>';
     if (admin && m.confirmar_en_caja && m.estado==='Por verificar') acc = '<button class="btn chico" onclick="ir(\'caja\')">Confirmar en Caja</button>' + acc;
+    const nEv = (m.evidencias||[]).length;
+    acc = '<button class="btn chico" data-rev="'+esc(m.id)+'">'+(nEv ? 'Revisar · 📎 '+nEv : 'Revisar · sin evidencia')+'</button>' + acc;
     return tarjetaMov(m, { check: admin && m.estado==='Por verificar' && !m.confirmar_en_caja, acciones:acc });
   }).join('') : '<div class="vacio">'+(admin?'Todo verificado ✓':'Nada por corregir ✓')+'</div>';
   ligarCorregir($('bMovs'), movs);
+  $('bMovs').querySelectorAll('[data-rev]').forEach(b => b.onclick = () => revisarMov(movs.find(m => m.id===b.dataset.rev)));
   $('bMovs').querySelectorAll('[data-obs]').forEach(b => b.onclick = async () => { const c=prompt('¿Qué hay que corregir?'); if(!c) return; try { await api('observar',{id:b.dataset.obs, comentario:c}); toast('Enviado a corrección'); cargarBandeja(); } catch(e){ toast(e.message,true); } });
   $('bMovs').querySelectorAll('[data-anu]').forEach(b => b.onclick = async () => { const c=prompt('Motivo de la anulación'); if(!c) return; try { await api('anular',{id:b.dataset.anu, motivo:c}); toast('Movimiento anulado'); cargarBandeja(); } catch(e){ toast(e.message,true); } });
   $('bTodos').checked=false;
+}
+/* Revisar un movimiento de la bandeja: evidencias en vista previa + acciones */
+const evCache = {};   // id de evidencia → promesa de { url de blob | null, enlace, tipo, nombre }; se libera al cerrar sesión
+function limpiarEvCache(){ Object.keys(evCache).forEach(k => { Promise.resolve(evCache[k]).then(r => { if (r && r.url) URL.revokeObjectURL(r.url); }).catch(()=>{}); delete evCache[k]; }); }
+const esMovil = () => /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) || (window.matchMedia && matchMedia('(pointer:coarse)').matches);
+function revisarMov(m){
+  if (!m) return;
+  const admin = esAdmin(), evs = m.evidencias || [], porVer = m.estado==='Por verificar';
+  const acc = [];
+  if (admin && porVer && !m.confirmar_en_caja) acc.push({ t:'✓ Verificar', fn: b => accionMov(b, 'verificar', m) });
+  if (admin && porVer && m.confirmar_en_caja) acc.push({ t:'Confirmar en Caja', fn: () => { cerrarModal(); ir('caja'); } });
+  if (admin && porVer) acc.push({ t:'Observar', sec:true, fn: b => accionMov(b, 'observar', m) });
+  if (puedeCorregir(m)) acc.push({ t:'Corregir', sec:true, fn: () => { cerrarModal(); entrarEdicion(m); } });
+  if (admin && porVer) acc.push({ t:'Anular', sec:true, fn: b => accionMov(b, 'anular', m) });
+  acc.push({ t:'Cerrar', sec:true, fn: cerrarModal });
+  const cuerpo = tarjetaMov(m, {}) +
+    (evs.length ? '<div class="ev-tabs">'+evs.map((e,i) => '<button type="button" data-ev="'+i+'" title="'+esc(e.nombre)+'">'+esc((e.etiqueta && e.etiqueta!=='Otro' ? e.etiqueta+' · ' : '')+e.nombre)+'</button>').join('')+'</div>'+
+      '<div class="ev-vista" id="evVista"><div class="msg">Cargando…</div></div><div class="ev-abrir" id="evAbrir"></div>'
+    : '<div class="ev-vista" style="margin-top:12px"><div class="msg">Este movimiento no tiene evidencias adjuntas.</div></div>');
+  const md = modal('Revisar movimiento', cuerpo, acc);
+  md.querySelector('.caja').classList.add('ancha');
+  const anu = md.querySelector('[data-a="'+(acc.findIndex(a => a.t==='Anular'))+'"]'); if (anu) anu.classList.add('rojo'), anu.classList.remove('sec');
+  const ver = md.querySelector('[data-a="0"]'); if (ver && acc[0].t==='✓ Verificar') ver.classList.add('verde');
+  if (!evs.length) return;
+  md.querySelectorAll('[data-ev]').forEach(b => b.onclick = () => mostrarEv(md, m, Number(b.dataset.ev)));
+  mostrarEv(md, m, 0);
+}
+async function mostrarEv(md, m, i){
+  const e = m.evidencias[i], vista = md.querySelector('#evVista'), abrir = md.querySelector('#evAbrir');
+  md.querySelectorAll('[data-ev]').forEach(b => b.classList.toggle('on', Number(b.dataset.ev)===i));
+  md.dataset.ev = e.id;
+  vista.innerHTML = '<div class="msg">Cargando '+esc(e.nombre)+'…</div>'; abrir.innerHTML = '';
+  if (!evCache[e.id]) evCache[e.id] = api('evidencia', { id:e.id, movimiento_id:m.id }).then(x => {   // una sola descarga aunque se vuelva a pedir mientras carga
+    const r = { nombre:x.nombre, tipo:x.tipo, enlace:x.enlace, url:null };
+    if (x.vista && x.base64) {
+      const bin = atob(x.base64), bytes = new Uint8Array(bin.length); for (let k=0; k<bin.length; k++) bytes[k] = bin.charCodeAt(k);
+      const tipo = /^(image\/(jpeg|jpg|png|gif|webp)|application\/pdf)$/.test(x.tipo) ? x.tipo : 'application/octet-stream';   // nunca HTML/SVG
+      r.url = URL.createObjectURL(new Blob([bytes], { type:tipo })); r.tipo = tipo;
+    }
+    return r;
+  });
+  let r;
+  try { r = await evCache[e.id]; }
+  catch(err){ delete evCache[e.id]; if (md.dataset.ev===e.id && document.body.contains(md)) vista.innerHTML = '<div class="msg">'+esc(err.message)+'</div>'; return; }
+  if (md.dataset.ev!==e.id || !document.body.contains(md)) return;   // el usuario cambió de evidencia o cerró mientras cargaba
+  if (r.url && r.tipo.indexOf('image/')===0) vista.innerHTML = '<img alt="'+esc(r.nombre)+'" src="'+r.url+'">';
+  else if (r.url && r.tipo==='application/pdf' && !esMovil()) vista.innerHTML = '<iframe title="'+esc(r.nombre)+'" src="'+r.url+'"></iframe>';
+  else if (r.url && r.tipo==='application/pdf') vista.innerHTML = '<div class="msg">PDF: '+esc(r.nombre)+'<br><br><a class="btn chico" href="'+esc(r.enlace)+'" target="_blank" rel="noopener">Abrir PDF</a></div>';   // en celular el visor embebido no muestra PDF
+  else vista.innerHTML = '<div class="msg">'+(/^(image\/(jpeg|jpg|png|gif|webp)|application\/pdf)$/.test(r.tipo) ? 'El archivo pesa más de 5 MB y no se previsualiza aquí.' : 'Este tipo de archivo ('+esc(r.tipo||'desconocido')+') no se previsualiza aquí.')+'<br><a href="'+esc(r.enlace)+'" target="_blank" rel="noopener">Abrir en Drive</a></div>';
+  abrir.innerHTML = r.url ? '<a href="'+r.url+'" target="_blank" rel="noopener">Abrir en otra pestaña</a> · <a href="'+esc(r.enlace)+'" target="_blank" rel="noopener">Ver en Drive</a>' : '';
+}
+async function accionMov(b, accion, m){
+  let datos;
+  if (accion==='verificar') datos = { ids:[m.id] };
+  else if (accion==='observar') { const c = prompt('¿Qué hay que corregir?'); if (!c) return; datos = { id:m.id, comentario:c }; }
+  else { const c = prompt('Motivo de la anulación'); if (!c) return; datos = { id:m.id, motivo:c }; }
+  b.disabled = true;
+  try {
+    const r = await api(accion, datos);
+    if (accion==='verificar' && !r.verificados) throw new Error(r.omitidos ? 'Este Pago Airbnb se confirma en Caja' : 'Ya no estaba por verificar');
+    toast(accion==='verificar' ? 'Verificado ✓' : accion==='observar' ? 'Enviado a corrección' : 'Movimiento anulado');
+    cerrarModal(); lsDel(LS.panel); cargarBandeja();
+  } catch(e){ toast(e.message, true); b.disabled = false; }
 }
 $('bTodos').addEventListener('change', e => $('bMovs').querySelectorAll('input[type=checkbox]').forEach(c => c.checked=e.target.checked));
 $('bVerificar').addEventListener('click', async () => {
