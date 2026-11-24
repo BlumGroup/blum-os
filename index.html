@@ -194,6 +194,8 @@ textarea{min-height:70px;resize:vertical}
 .chip-c.verde{background:var(--sage-l);color:var(--sage)}.chip-c.terra{background:var(--red-l);color:var(--red)}
 #rTabla{overflow-x:auto}
 .hist{font-size:.8rem;padding:8px 0;border-bottom:1px solid var(--line)}.hist div{color:var(--muted);margin-top:2px}
+.anuncio-p{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:10px 0;border-top:1px solid var(--line);flex-wrap:wrap}
+.anuncio-p .ap-a{display:flex;gap:8px;align-items:center}.anuncio-p select{min-width:180px}
 .nota-p{margin-top:10px;font-size:.8rem;line-height:1.5;color:var(--muted)}
 .pyg td.pc{color:var(--muted);font-size:.78rem}
 .pyg td.est{color:var(--muted);font-style:italic}
@@ -290,6 +292,7 @@ textarea{min-height:70px;resize:vertical}
         <div class="saludo" id="pSaludo"></div>
         <div class="fecha" id="pFecha"></div>
         <div class="kpis" id="pKpis"></div>
+        <div class="card oculto" id="pAnuncios" style="margin-bottom:14px;border-left:3px solid var(--terra)"></div>
         <div class="rejilla">
           <div class="card"><h3>Este mes por negocio <span class="eti" id="pPer"></span></h3><div id="pNeg"></div></div>
           <div class="card"><h3>Servicios por vencer <span class="eti">7 días</span></h3><div id="pServ"></div></div>
@@ -708,6 +711,36 @@ async function cargarPanel(){
   const previo = JSON.parse(lsGet(LS.panel) || 'null');
   if (previo) pintarPanel(previo); else { $('pKpis').innerHTML = esqueleto(1); $('pNeg').innerHTML=esqueleto(2); $('pServ').innerHTML=esqueleto(2); $('pUlt').innerHTML=esqueleto(3); }
   try { const r = await api('panel'); lsSet(LS.panel, JSON.stringify(r)); pintarPanel(r); } catch(e){ toast(e.message, true); }
+  if (esAdmin()) cargarAnunciosPendientes();
+}
+/* Anuncios de Airbnb que llegaron sin propiedad: se asignan con un clic y el lector registra lo pendiente de una vez */
+async function cargarAnunciosPendientes(){
+  let r; try { r = await api('anunciosPendientes'); } catch(e){ return; }
+  const box = $('pAnuncios'), lst = r.anuncios || [];
+  const av = (r.avisos || []).map(x => '<div class="msg-err" style="margin-top:8px">'+esc(x)+'</div>').join('');
+  box.classList.toggle('oculto', !lst.length && !av);
+  if (!lst.length) { box.innerHTML = av ? '<h3>Anuncios de Airbnb</h3>'+av : ''; return; }
+  const props = (cat.propiedades || []).filter(p => p.activa !== 'No');
+  const ops = '<option value="">Elige la propiedad…</option>' + props.map(p => '<option value="'+esc(p.id)+'">'+esc(p.nombre)+'</option>').join('');
+  box.innerHTML = '<h3>Anuncios de Airbnb sin asignar</h3><p class="nota-p" style="margin-top:0">Llegaron reservas o pagos de estos anuncios y BLÜM OS no sabe de qué propiedad son. Asígnalos y se registran de inmediato (puede tardar hasta un par de minutos).</p>' + av +
+    lst.map(a => '<div class="anuncio-p" data-id="'+esc(a.anuncio_id)+'"><div class="ap-t"><b>'+esc(a.titulo || 'Anuncio sin título')+'</b>'+
+      '<div class="eti" style="text-transform:none;letter-spacing:0">Nº '+esc(a.anuncio_id)+' · '+a.reservas+' reserva'+(a.reservas===1?'':'s')+' y '+a.pagos+' pago'+(a.pagos===1?'':'s')+' esperando'+(a.desde?' · desde el '+esc(a.desde):'')+
+      ' · <a href="https://www.airbnb.com/rooms/'+esc(a.anuncio_id)+'" target="_blank" rel="noopener">ver en Airbnb</a></div></div>'+
+      '<div class="ap-a"><select>'+ops+'</select><button class="btn chico">Asignar</button></div></div>').join('');
+  box.querySelectorAll('.anuncio-p').forEach(f => {
+    const b = f.querySelector('button'), sel = f.querySelector('select');
+    b.onclick = async () => {
+      if (!sel.value) { toast('Elige la propiedad', true); return; }
+      const nombre = sel.options[sel.selectedIndex].text;
+      b.disabled = true; sel.disabled = true; b.textContent = 'Registrando…';
+      try {
+        const x = await api('asignarAnuncio', { anuncio_id: f.dataset.id, propiedad_id: sel.value });
+        const l = x.lector || {};
+        toast('Anuncio asignado a '+nombre+(l.corrido ? ' · '+(l.reservas||0)+' reservas y '+(l.pagos||0)+' pagos registrados' : ' · el lector estaba ocupado: se registra en la próxima lectura (máx. 15 min)'));
+        lsDel(LS.panel); cargarPanel();
+      } catch(e){ toast(e.message, true); b.disabled = false; sel.disabled = false; b.textContent = 'Asignar'; }
+    };
+  });
 }
 function pintarPanel(r){
   const k = [
@@ -1198,6 +1231,25 @@ function pintarPropiedades(){
 }
 $('fpBuscar').addEventListener('input', pintarPropiedades); $('fpEstado').addEventListener('change', pintarPropiedades);
 
+function agregarAnuncioUI(p){
+  modal('Agregar anuncio de Airbnb', '<div class="sub">'+esc(p.nombre)+'</div>'+
+    '<label>Enlace del anuncio</label><input id="anLink" placeholder="https://www.airbnb.com/rooms/1813297475977051985">'+
+    '<p class="nota-p">Cópialo desde Airbnb (Anuncios → el anuncio → Compartir → Copiar enlace). También sirve solo el número.</p>'+
+    '<label>Nombre (opcional)</label><input id="anTit" maxlength="120" placeholder="Ej.: Loft Moderno | Vista al Malecón">'+
+    '<div id="anErr" class="msg-err oculto"></div>',
+    [{ t:'Agregar', fn: async b => {
+      mostrarErr('anErr','');
+      const v = $('anLink').value.trim();
+      if (!/rooms\/(plus\/)?\d{6,}|^\d{6,}$/.test(v)) return mostrarErr('anErr','Pega el enlace del anuncio (airbnb.com/rooms/…) o su número');
+      b.disabled = true; b.textContent = 'Guardando…';
+      try {
+        const x = await api('agregarAnuncio', { propiedad_id:p.id, enlace:v, titulo:$('anTit').value.trim() });
+        const l = x.lector || {};
+        toast('Anuncio '+x.anuncio_id+' agregado a '+p.nombre+(l.corrido && (l.reservas||l.pagos) ? ' · '+(l.reservas||0)+' reservas y '+(l.pagos||0)+' pagos registrados' : ''));
+        cerrarModal(); await cargarDirectorio(true); abrirFichaPropiedad(p.id);
+      } catch(e){ mostrarErr('anErr', e.message); b.disabled=false; b.textContent='Agregar'; }
+    }}, { t:'Cancelar', sec:true, fn:() => abrirFichaPropiedad(p.id) }]);
+}
 function abrirFichaPropiedad(id){
   const p = dir.propiedades.find(x => x.id===id); if (!p) return;
   const dueno = dir.propietarios.find(x => x.id===p.propietario_id) || {};
@@ -1214,12 +1266,13 @@ function abrirFichaPropiedad(id){
       (contratos.length ? '<table class="tabla">'+contratos.map(c => '<tr class="click" data-c="'+esc(c.id)+'"><td>'+esc(c.modalidad||'—')+'<div class="eti">'+esc(c.vigente_desde||'')+' → '+esc(c.vigente_hasta||'hoy')+'</div></td><td class="num-r">'+pct(c.comision_pct)+'</td><td>'+esc(c.base_comision||'')+'</td><td>'+(c.vigente?'<span class="chip v">Vigente</span>':'<span class="chip">Cerrado</span>')+'</td></tr>').join('')+'</table>' : '<div class="vacio">Sin contratos</div>')+'</div>'+
     '<div class="seccion"><h3>Servicios <button class="btn sec chico" data-nuevo="servicio">＋ Agregar</button></h3>'+
       (servicios.length ? '<table class="tabla">'+servicios.map(s => '<tr class="click" data-s="'+esc(s.id)+'"><td>'+esc(s.servicio)+'<div class="eti">'+esc(s.tipo_ref||'')+' '+esc(s.referencia||'')+'</div></td><td>Día '+esc(s.dia_limite||'—')+'</td><td class="num-r">'+(s.valor_ref?cop(s.valor_ref):'')+'</td><td>'+(s.activo==='No'?'<span class="chip">Inactivo</span>':'')+'</td></tr>').join('')+'</table>' : '<div class="vacio">Sin servicios a cargo de BLÜM</div>')+'</div>'+
-    '<div class="seccion"><h3>Anuncios de Airbnb</h3>'+(anuncios.length ? anuncios.map(a => '<div class="dato"><span>'+esc(a.titulo||'Anuncio')+'</span><span>'+esc(a.anuncio_id)+'</span></div>').join('') : '<div class="sub">Sin anuncios mapeados. Se agregan cuando llegue la primera reserva (Fase 3).</div>')+'</div>';
+    '<div class="seccion"><h3>Anuncios de Airbnb'+(esAdmin()?' <button class="btn sec chico" data-nuevo="anuncio">＋ Agregar</button>':'')+'</h3>'+(anuncios.length ? anuncios.map(a => '<div class="dato"><span>'+esc(a.titulo||'Anuncio')+'</span><span><a href="https://www.airbnb.com/rooms/'+esc(a.anuncio_id)+'" target="_blank" rel="noopener">'+esc(a.anuncio_id)+'</a></span></div>').join('') : '<div class="sub">Sin anuncios. Agrega el enlace del anuncio de Airbnb para que sus reservas y pagos se registren solos.</div>')+'</div>';
   const m = modal(p.nombre, html, [{ t:'Editar propiedad', fn:() => abrirEditor('Propiedades', p) }]);
   m.querySelectorAll('[data-c]').forEach(r => r.onclick = () => abrirEditor('Contratos', dir.contratos.find(c => c.id===r.dataset.c)));
   m.querySelectorAll('[data-s]').forEach(r => r.onclick = () => abrirEditor('Servicios', dir.servicios.find(s => s.id===r.dataset.s)));
   m.querySelector('[data-nuevo="contrato"]').onclick = () => abrirEditor('Contratos', null, { aplica_a:'Propiedad', ref_id:id, modalidad: String(p.modalidades||'').split('+')[0].trim(), iva_comision_asume:'BLÜM', gmf_asume:'BLÜM', base_comision:'Neto de plataforma', vigente_desde: hoy() });
   m.querySelector('[data-nuevo="servicio"]').onclick = () => abrirEditor('Servicios', null, { propiedad_id:id, activo:'Sí' });
+  if (m.querySelector('[data-nuevo="anuncio"]')) m.querySelector('[data-nuevo="anuncio"]').onclick = () => agregarAnuncioUI(p);
 }
 function dato(k, v){ return '<div class="dato"><span>'+k+'</span><span>'+v+'</span></div>'; }
 
