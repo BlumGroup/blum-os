@@ -370,9 +370,10 @@ textarea{min-height:70px;resize:vertical}
         </div>
 
         <div id="movHistorial" class="oculto">
-          <div class="fila" style="margin-bottom:12px;max-width:520px">
-            <input id="lPeriodo" type="month">
-            <select id="lQuien"><option value="mios">Solo míos</option><option value="todos">Todos</option></select>
+          <div class="fila filtros-h" style="margin-bottom:12px;flex-wrap:wrap;gap:8px">
+            <input id="lPeriodo" type="month" style="max-width:170px">
+            <details class="multi" id="hPropsF"><summary id="hPropsT">Propiedades: todas</summary><div class="multi-op" id="hProps"></div></details>
+            <select id="lQuien" style="max-width:220px"><option value="todos">Registrado por: todos</option><option value="mios">Registrado por: yo</option></select>
           </div>
           <div class="totales" id="lTot"></div>
           <div id="lMovs"></div>
@@ -629,7 +630,7 @@ async function api(accion, datos){
 /* ───── sesión ───── */
 function cerrarSesion(){
   if (token) fetch(API_URL, { method:'POST', headers:{'Content-Type':'text/plain;charset=utf-8'}, body: JSON.stringify({ accion:'logout', token }) }).catch(()=>{});
-  token = null; sesion = null; dir = null; cat = null; liqSel = null; liqCache = {}; liqPend = {}; limpiarEvCache();
+  token = null; sesion = null; dir = null; cat = null; liqSel = null; liqCache = {}; liqPend = {}; limpiarEvCache(); listaTodos = []; hPropsExcl = [];
   try { Object.keys(localStorage).filter(k => k.indexOf('blumos_') === 0).forEach(k => localStorage.removeItem(k)); } catch(e){}
   $('vApp').classList.add('oculto'); $('vLogin').classList.remove('oculto');
 }
@@ -958,22 +959,115 @@ function tarjetaMov(m, o){
 function puedeCorregir(m){ if (m.estado==='Anulado') return false; if (esAdmin()) return true; return m.registrado_por===sesion.usuario && (m.estado==='Observado'||m.estado==='Por verificar'); }
 function ligarCorregir(cont, movs){ cont.querySelectorAll('[data-ed]').forEach(b => b.onclick = () => entrarEdicion(movs.find(m => m.id===b.dataset.ed))); }
 
+/* Historial: se trae todo el mes y se filtra aquí por propiedad (varias) y por quién lo registró */
+let listaTodos = [], hPropsExcl = [], listaTurno = 0;   // hPropsExcl: las que el usuario quitó (se conserva al cambiar de mes)
 async function cargarLista(){
   const per = $('lPeriodo').value || hoy().slice(0,7); $('lPeriodo').value = per;
-  const quien = $('lQuien').value, k = LS.lista+per+quien;
-  const previo = JSON.parse(lsGet(k)||'null');
-  if (previo) pintarLista(previo); else { $('lMovs').innerHTML=esqueleto(4); $('lTot').innerHTML=''; }
-  try { const r = await api('listarMovimientos', { periodo:per, soloMios: quien==='mios' }); lsSet(k, JSON.stringify(r.movimientos)); pintarLista(r.movimientos); } catch(e){ toast(e.message, true); }
+  const k = LS.lista+per+'todos', turno = ++listaTurno;
+  let previo = null; try { previo = JSON.parse(lsGet(k)||'null'); } catch(e){}
+  if (Array.isArray(previo)) { listaTodos = previo; pintarFiltrosLista(); pintarLista(); } else { $('lMovs').innerHTML=esqueleto(4); $('lTot').innerHTML=''; }
+  try {
+    const r = await api('listarMovimientos', { periodo:per, soloMios:false });
+    if (turno !== listaTurno) return;          // cambiaron el mes mientras cargaba
+    lsSet(k, JSON.stringify(r.movimientos)); listaTodos = r.movimientos; pintarFiltrosLista(); pintarLista();
+  } catch(e){ if (turno === listaTurno) toast(e.message, true); }
 }
-function pintarLista(movs){
+function pintarFiltrosLista(){
+  // Propiedades / asociados que aparecen en el mes (las propiedades primero)
+  const vistos = {}; listaTodos.forEach(m => { if (m.asociado_a && !vistos[m.asociado_a]) vistos[m.asociado_a] = m.asociado_nombre || m.asociado_a; });
+  const esProp = id => ((cat && cat.propiedades) || []).some(p => p.id === id) || /^pr/.test(id);
+  const ops = Object.keys(vistos).map(id => ({ id, n: vistos[id], p: esProp(id) })).sort((a,b) => (b.p - a.p) || a.n.localeCompare(b.n, 'es'));
+  const marcada = id => hPropsExcl.indexOf(id) < 0;
+  $('hProps').innerHTML = '<label class="todas"><input type="checkbox" data-todos="h"'+(ops.every(o => marcada(o.id))?' checked':'')+'> Todas</label>' +
+    ops.map(o => '<label><input type="checkbox" value="'+esc(o.id)+'"'+(marcada(o.id)?' checked':'')+'> '+esc(o.n)+'</label>').join('');
+  $('hProps').onchange = e => {
+    const cajas = [...$('hProps').querySelectorAll('input[value]')];
+    if (e.target.dataset.todos) cajas.forEach(c => c.checked = e.target.checked);
+    const otras = hPropsExcl.filter(id => !cajas.some(c => c.value === id));      // quitadas que no tienen movimientos este mes: se conservan
+    hPropsExcl = otras.concat(cajas.filter(c => !c.checked).map(c => c.value));
+    $('hProps').querySelector('[data-todos]').checked = cajas.every(c => c.checked);
+    pintarLista();
+  };
+  // Quién registró: todos, yo y cada usuario que aparece en el mes
+  const previo = $('lQuien').value || 'todos';
+  const usuarios = [...new Set(listaTodos.map(m => m.registrado_por).filter(u => u && sesion && u !== sesion.usuario))].sort();
+  $('lQuien').innerHTML = '<option value="todos">Registrado por: todos</option><option value="mios">Registrado por: yo</option>' +
+    usuarios.map(u => '<option value="u:'+esc(u)+'">Registrado por: '+esc(u)+'</option>').join('');
+  $('lQuien').value = [...$('lQuien').options].some(o => o.value === previo) ? previo : 'todos';
+}
+function filtrarLista(){
+  const q = $('lQuien').value;
+  return listaTodos.filter(m => hPropsExcl.indexOf(m.asociado_a) < 0 &&
+    (q === 'todos' || (q === 'mios' ? m.registrado_por === (sesion && sesion.usuario) : 'u:' + m.registrado_por === q)));
+}
+function pintarLista(){
+  const movs = filtrarLista();
+  { // título del filtro según lo que hay en el mes
+    const ids = [...new Set(listaTodos.map(m => m.asociado_a).filter(Boolean))], sel = ids.filter(id => hPropsExcl.indexOf(id) < 0);
+    $('hPropsT').textContent = 'Propiedades: ' + (sel.length === ids.length ? 'todas' : !sel.length ? 'ninguna' : sel.length === 1 ? ((listaTodos.find(m => m.asociado_a === sel[0]) || {}).asociado_nombre || '1 elegida') : sel.length + ' de ' + ids.length);
+  }
   const vivos = movs.filter(m => m.estado!=='Anulado');
   // "Pago tarjeta" es un traslado (NU → tarjeta): el gasto ya se contó cuando se hizo con la tarjeta, como en el Panel
   const ent = vivos.filter(m => esEntrada(m.tipo)).reduce((s,m)=>s+m.valor,0), sal = vivos.filter(m => !esEntrada(m.tipo) && m.tipo!=='Pago tarjeta').reduce((s,m)=>s+m.valor,0);
   $('lTot').innerHTML = '<div><span class="eti">Entradas</span><b class="verde">'+cop(ent)+'</b></div><div><span class="eti">Salidas</span><b class="terra">'+cop(sal)+'</b></div><div><span class="eti">Registros</span><b>'+movs.length+'</b></div>';
-  $('lMovs').innerHTML = movs.length ? movs.map(m => tarjetaMov(m, { acciones: puedeCorregir(m) ? '<button class="btn sec chico" data-ed="'+esc(m.id)+'">Corregir</button>' : '' })).join('') : '<div class="vacio">Sin registros en este mes</div>';
+  $('lMovs').innerHTML = movs.length ? movs.map(m => {
+    const nEv = Array.isArray(m.evidencias) ? m.evidencias.length : -1;   // -1: no puede ver los soportes de este registro
+    const sop = nEv < 0 ? '' : '<button class="btn sec chico" data-sop="'+esc(m.id)+'">'+(nEv ? '📎 Soportes ('+nEv+')' : '＋ Adjuntar soporte')+'</button>';
+    return tarjetaMov(m, { acciones: sop + (puedeCorregir(m) ? '<button class="btn sec chico" data-ed="'+esc(m.id)+'">Corregir</button>' : '') });
+  }).join('') : '<div class="vacio">'+(listaTodos.length ? 'Ningún registro con estos filtros' : 'Sin registros en este mes')+'</div>';
   ligarCorregir($('lMovs'), movs);
+  $('lMovs').querySelectorAll('[data-sop]').forEach(b => b.onclick = () => soportesMov(movs.find(m => m.id===b.dataset.sop)));
 }
-$('lPeriodo').addEventListener('change', cargarLista); $('lQuien').addEventListener('change', cargarLista);
+$('lPeriodo').addEventListener('change', cargarLista); $('lQuien').addEventListener('change', pintarLista);
+
+/* Soportes de un movimiento: verlos y adjuntar más (no cambia el estado ni los valores del movimiento) */
+function soportesMov(m){
+  if (!m) return;
+  const evs = m.evidencias || [], puede = m.estado !== 'Anulado';
+  const cuerpo = tarjetaMov(m, {}) +
+    (evs.length ? '<div class="ev-tabs">'+evs.map((e,i) => '<button type="button" data-ev="'+i+'" title="'+esc(e.nombre)+'">'+esc((e.etiqueta && e.etiqueta!=='Otro' ? e.etiqueta+' · ' : '')+e.nombre)+'</button>').join('')+'</div>'+
+      '<div class="ev-vista" id="evVista"><div class="msg">Cargando…</div></div><div class="ev-abrir" id="evAbrir"></div>'
+    : '<div class="ev-vista" style="margin-top:12px"><div class="msg">Este movimiento no tiene soportes adjuntos.</div></div>') +
+    (puede ? '<div class="sop-add" style="margin-top:14px;display:flex;gap:8px;flex-wrap:wrap;align-items:center">'+
+      '<input type="file" id="sopArch" multiple accept="image/*,video/*,application/pdf,.doc,.docx,.xls,.xlsx" class="oculto">'+
+      '<button type="button" class="btn sec chico" id="sopElegir">＋ Elegir archivos</button>'+
+      '<select id="sopEti" style="max-width:150px">'+ETIQUETAS.map(t=>'<option'+(t==='Otro'?' selected':'')+'>'+t+'</option>').join('')+'</select>'+
+      '<span class="eti" id="sopProg"></span></div><div id="sopLista" class="eti" style="margin-top:6px"></div>' : '');
+  const md = modal('Soportes del movimiento', cuerpo, puede ? [{ t:'Adjuntar', fn: b => subirSoportes(b, md, m) }, { t:'Cerrar', sec:true, fn: cerrarModal }] : [{ t:'Cerrar', sec:true, fn: cerrarModal }]);
+  md.querySelector('.caja').classList.add('ancha');
+  md._archivos = [];
+  if (puede) {
+    md.querySelector('#sopElegir').onclick = () => md.querySelector('#sopArch').click();
+    md.querySelector('#sopArch').onchange = e => {
+      for (const f of Array.from(e.target.files||[])) { if (md._archivos.length >= MAX_ARCH) { toast('Máximo '+MAX_ARCH+' archivos', true); break; } md._archivos.push(f); }
+      e.target.value = '';
+      md.querySelector('#sopLista').innerHTML = md._archivos.map(f => esc(f.name)+' ('+(f.size/1048576).toFixed(1)+' MB)').join('<br>');
+    };
+  }
+  if (!evs.length) return;
+  md.querySelectorAll('[data-ev]').forEach(b => b.onclick = () => mostrarEv(md, m, Number(b.dataset.ev)));
+  mostrarEv(md, m, 0);
+}
+async function subirSoportes(b, md, m){
+  if (!md._archivos.length) return toast('Elige al menos un archivo', true);
+  const eti = md.querySelector('#sopEti').value, prog = md.querySelector('#sopProg');
+  b.disabled = true;
+  try {
+    const evidencias = [];
+    for (let i = 0; i < md._archivos.length; i++) {
+      const orig = md._archivos[i];
+      if (orig._subido) { evidencias.push(Object.assign({}, orig._subido, { etiqueta:eti })); continue; }   // reintento: no se vuelve a subir
+      prog.textContent = 'Subiendo '+(i+1)+' de '+md._archivos.length+'…';
+      const f = await comprimir(orig);
+      const r = await api('subirArchivo', { nombre:f.name, mime:f.type, base64: await aBase64(f), asociado_a:m.asociado_a, negocio:m.negocio, fecha:m.fecha, categoria:m.categoria, etiqueta:eti });
+      orig._subido = { fileId:r.fileId, nombre:r.nombre, tipo:r.tipo, etiqueta:eti }; evidencias.push(orig._subido);
+    }
+    prog.textContent = 'Guardando…';
+    const r = await api('agregarEvidencias', { movimiento_id:m.id, evidencias });
+    toast(r.agregadas === 1 ? 'Soporte adjuntado ✓' : r.agregadas+' soportes adjuntados ✓');
+    cerrarModal(); lsDel(LS.bandeja); cargarLista();
+  } catch(e){ toast(e.message, true); b.disabled = false; prog.textContent = ''; }
+}
 
 /* ───── bandeja ───── */
 async function cargarBandeja(silencioso){
@@ -1536,8 +1630,9 @@ function pintarCaja(r){
   r.por_confirmar.forEach(m => { const k = m.payout_id || m.id; if (!porId[k]) { porId[k] = { k, pagos: [] }; grupos.push(porId[k]); } porId[k].pagos.push(m); });
   $('cPagos').innerHTML = grupos.length ? grupos.map((g, i) => {
     const total = g.pagos.reduce((t,m)=>t+m.valor,0), m0 = g.pagos[0];
-    return '<div class="mov"><div class="cuerpo"><div class="t1"><span>'+esc(g.pagos.length>1 ? 'Pago Airbnb '+g.k+' · '+g.pagos.length+' reservas' : m0.asociado_nombre)+'</span><span class="monto in" data-tot="'+i+'">+'+cop(total)+'</span></div>'+
-      g.pagos.map(m => '<div class="t2">'+(g.pagos.length>1?'<label style="cursor:pointer"><input type="checkbox" data-sel="'+i+'" value="'+esc(m.id)+'" checked> ':'')+esc(m.fecha)+' · '+esc(m.asociado_nombre)+' · '+cop(m.valor)+(m.estado==='Observado'?' · observado':'')+(g.pagos.length>1?'</label>':'')+'</div>').join('')+
+    const hu = m => m.huesped ? ' · '+esc(m.huesped) : '';
+    return '<div class="mov"><div class="cuerpo"><div class="t1"><span>'+(g.pagos.length>1 ? esc('Pago Airbnb '+g.k+' · '+g.pagos.length+' reservas') : esc(m0.asociado_nombre)+hu(m0))+'</span><span class="monto in" data-tot="'+i+'">+'+cop(total)+'</span></div>'+
+      g.pagos.map(m => '<div class="t2">'+(g.pagos.length>1?'<label style="cursor:pointer"><input type="checkbox" data-sel="'+i+'" value="'+esc(m.id)+'" checked> ':'')+esc(m.fecha)+' · '+esc(m.asociado_nombre)+hu(m)+(m.reserva_codigo?' <span class="eti">('+esc(m.reserva_codigo)+')</span>':'')+' · '+cop(m.valor)+(m.estado==='Observado'?' · observado':'')+(g.pagos.length>1?'</label>':'')+'</div>').join('')+
       (g.pagos.length>1?'<div class="t2 h">Marca solo las reservas que llegaron en esta transferencia; las demás quedan por confirmar.</div>':'')+
       '<div class="acc"><input class="valor" data-rec="'+i+'" inputmode="numeric" placeholder="Total que llegó a '+esc(m0.cuenta)+'" style="max-width:200px"><input type="date" data-fec="'+i+'" value="'+hoy()+'" style="max-width:150px"><button class="btn chico" data-conf="'+i+'">Confirmar</button></div></div></div>';
   }).join('') : '<div class="vacio">No hay pagos de Airbnb por confirmar</div>';
