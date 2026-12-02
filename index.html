@@ -182,6 +182,8 @@ textarea{min-height:70px;resize:vertical}
 .multi-op label{display:flex;gap:8px;align-items:center;padding:6px 6px;font-size:.86rem;cursor:pointer;border-radius:6px;margin:0}
 .multi-op label:hover{background:var(--cream)}
 .multi-op .todas{border-bottom:1px solid var(--line);margin-bottom:4px;font-weight:600}
+.eti.pagado{color:var(--sage);font-weight:600;margin-top:3px;text-transform:none;letter-spacing:0;white-space:normal;font-size:.74rem;max-width:190px;margin-left:auto;line-height:1.3}.eti.pagado.pend{color:var(--terra)}
+.liq-tot .pagado{color:var(--sage)}
 .multi-op label{justify-content:flex-start;text-align:left;font-weight:400;line-height:1.3}
 .multi-op .todas{font-weight:600}
 .multi-op input[type=checkbox]{width:16px;height:16px;min-width:0;flex:0 0 16px;margin:0;padding:0;accent-color:var(--sage)}
@@ -1841,7 +1843,7 @@ function pintarLiquidaciones(){
     { t:'Saldo a favor de propietarios', v:cop(aPagar), h:U.filter(x=>x.saldo_final>0).length+' propiedad(es)'+(varios?' · saldo al último mes elegido':'') },
     { t:'Saldo a favor de BLÜM', v:cop(aCobrar), h:U.filter(x=>x.saldo_final<0).length+' propiedad(es)'+(varios?' · saldo al último mes elegido':'') }
   ].map(x => '<div class="kpi"><div class="eti">'+esc(x.t)+'</div><div class="v">'+x.v+'</div><div class="h">'+esc(x.h)+'</div></div>').join('');
-  const fila = x => '<tr class="click" data-p="'+esc(x.propiedad_id)+'" data-m="'+esc(x.periodo)+'"><td><b>'+esc(x.propiedad)+'</b><div class="eti">'+esc(x.propietario)+(varios?' · '+esc(mesTxt(x.periodo)):'')+'</div></td><td class="num-r">'+x.noches+'</td><td class="num-r">'+cop(x.ingresos)+'</td><td class="num-r">'+cop(x.comision)+'</td><td class="num-r">'+cop(x.gastos)+'</td><td class="num-r">'+cop(x.depositos)+'</td><td class="num-r">'+cop(x.saldo_anterior)+'</td><td class="num-r">'+cop(x.pagos)+'</td><td class="num-r"><b class="'+(x.saldo_final<0?'terra':'')+'">'+cop(x.saldo_final)+'</b><div class="eti">'+saldoTxt(x.saldo_final)+'</div></td><td>'+(x.cerrado?'<span class="chip ok">Cerrado</span>'+(x.enviado?' <span class="chip ok">Enviado</span>':''):'<span class="chip">Borrador</span>')+(x.avisos?'<div class="eti terra">'+x.avisos+' aviso'+(x.avisos>1?'s':'')+'</div>':'')+'</td></tr>';
+  const fila = x => '<tr class="click" data-p="'+esc(x.propiedad_id)+'" data-m="'+esc(x.periodo)+'"><td><b>'+esc(x.propiedad)+'</b><div class="eti">'+esc(x.propietario)+(varios?' · '+esc(mesTxt(x.periodo)):'')+'</div></td><td class="num-r">'+x.noches+'</td><td class="num-r">'+cop(x.ingresos)+'</td><td class="num-r">'+cop(x.comision)+'</td><td class="num-r">'+cop(x.gastos)+'</td><td class="num-r">'+cop(x.depositos)+'</td><td class="num-r">'+cop(x.saldo_anterior)+'</td><td class="num-r">'+cop(x.pagos)+'</td><td class="num-r"><b class="'+(x.saldo_final<0?'terra':'')+'">'+cop(x.saldo_final)+'</b><div class="eti">'+saldoTxt(x.saldo_final)+'</div>'+pagadoTxt(x)+'</td><td>'+(x.cerrado?'<span class="chip ok">Cerrado</span>'+(x.enviado?' <span class="chip ok">Enviado</span>':''):'<span class="chip">Borrador</span>')+(x.avisos?'<div class="eti terra">'+x.avisos+' aviso'+(x.avisos>1?'s':'')+'</div>':'')+'</td></tr>';
   const subt = (t, F) => '<tr class="subt"><td>'+esc(t)+'</td><td class="num-r">'+F.reduce((a,x)=>a+x.noches,0)+'</td>'+['ingresos','comision','gastos','depositos'].map(c => '<td class="num-r">'+cop(F.reduce((a,x)=>a+(Number(x[c])||0),0))+'</td>').join('')+'<td></td><td class="num-r">'+cop(F.reduce((a,x)=>a+(Number(x.pagos)||0),0))+'</td><td></td><td></td></tr>';
   let cuerpo = '';
   if (varios) meses.forEach(m => { const F = filas.filter(x => x.periodo===m); if (F.length) cuerpo += F.map(fila).join('') + subt('Total '+mesTxt(m), F); });
@@ -1870,7 +1872,17 @@ function htmlLiquidacion(L){
     (L.total_depositos?fila('+ Depósitos del propietario', cop(L.total_depositos)):'')+fila('= Saldo del periodo ('+mesTxt(L.periodo)+')', cop(L.resultado_mes), 'fin')+
     fila('+ Saldo acumulado anterior (a '+mesTxt(mesAnteriorTxt(L.periodo))+')'+(L.anterior_cerrado?'':' · provisional'), cop(L.saldo_anterior))+
     (L.total_pagos?fila('− Pagos al propietario en '+mesTxt(L.periodo), cop(L.total_pagos)):'')+
-    fila('= Saldo acumulado '+saldoTxt(L.saldo_final).toLowerCase()+' (a '+mesTxt(L.periodo)+')', cop(Math.abs(L.saldo_final)), 'fin'+(L.saldo_final<0?' terra':''))+'</div>';
+    fila('= Saldo acumulado '+saldoTxt(L.saldo_final).toLowerCase()+' (a '+mesTxt(L.periodo)+')', cop(Math.abs(L.saldo_final)), 'fin'+(L.saldo_final<0?' terra':''))+
+    (L.pagado_despues ? fila('Pagado el '+fechaCorta(L.pagado_despues.fecha)+(L.pagado_despues.por_verificar?' · por verificar':' ✓')+' (se descuenta en '+mesTxt(mesSiguienteTxt(L.periodo))+')', cop(L.pagado_despues.valor), 'pagado') : '')+'</div>';
+}
+/* Pago del cierre registrado en el mes siguiente: se muestra debajo del saldo (no lo cambia) */
+function mesSiguienteTxt(p){ const y = Number(p.slice(0,4)), m = Number(p.slice(5,7)); return m === 12 ? (y+1)+'-01' : y+'-'+String(m+1).padStart(2,'0'); }
+function fechaCorta(f){ const M = ['ene','feb','mar','abr','may','jun','jul','ago','sep','oct','nov','dic']; const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(f||'')); return m ? Number(m[3])+' '+M[Number(m[2])-1] : String(f||''); }
+function pagadoTxt(x){
+  const p = x.pagado_despues; if (!p) return '';
+  const dif = Math.round(p.valor - x.saldo_final), cuadra = x.saldo_final > 0 && Math.abs(dif) < 1;
+  return '<div class="eti pagado'+(p.por_verificar?' pend':'')+'">Pagado el '+esc(fechaCorta(p.fecha))+(p.por_verificar?' · por verificar':' ✓')+
+    (cuadra ? '' : '<br>'+cop(p.valor)+(x.saldo_final > 0 ? ' · '+(dif > 0 ? 'de más ' : 'falta ')+cop(Math.abs(dif)) : ''))+'</div>';
 }
 async function verLiquidacion(pid, periodo){
   let L; try { L = await api('liquidacion', { propiedad_id: pid, periodo }); } catch(e){ return toast(e.message, true); }
