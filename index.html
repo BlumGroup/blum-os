@@ -1895,7 +1895,7 @@ function htmlLiquidacion(L){
     fila('= Margen de contribución', cop(L.ingresos - L.comision), 'fin')+
     (L.cobrado_propietario?fila('− Cobrado directo por el propietario', cop(L.cobrado_propietario)):'')+fila('− Gastos operativos a cargo del propietario', cop(L.total_gastos))+
     (L.total_depositos?fila('+ Depósitos del propietario', cop(L.total_depositos)):'')+
-    (L.canon?fila('+ Canon de arrendamiento ('+mesTxt(L.periodo)+')', cop(L.canon)):'')+(L.retencion?fila('− Retención en la fuente', cop(L.retencion)):'')+
+    (L.canon?fila('+ Canon de arrendamiento ('+mesTxt(L.periodo)+')', cop(L.canon)):'')+(L.retencion?fila('− Retención en la fuente ('+String(Math.round(((L.contrato_canon&&L.contrato_canon.retencion_pct)||L.retencion/L.canon)*1000)/10).replace('.',',')+' %)', cop(L.retencion)):'')+
     fila('= Saldo del periodo ('+mesTxt(L.periodo)+')', cop(L.resultado_mes), 'fin')+
     fila('+ Saldo acumulado anterior (a '+mesTxt(mesAnteriorTxt(L.periodo))+')'+(L.anterior_cerrado?'':' · provisional'), cop(L.saldo_anterior))+
     (L.total_pagos?fila('− Pagos al propietario en '+mesTxt(L.periodo), cop(L.total_pagos)):'')+
