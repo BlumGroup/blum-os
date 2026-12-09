@@ -33,6 +33,7 @@ h1{font-size:1.5rem;font-weight:700;margin:4px 0 2px}
 .card{background:var(--paper);border:1px solid var(--line);border-radius:12px;padding:18px;margin-top:14px}
 .tit-card{font-size:.72rem;letter-spacing:.14em;text-transform:uppercase;color:var(--terra);font-weight:700;margin-bottom:10px}
 .kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-top:16px}
+.kpis.tres{grid-template-columns:repeat(3,1fr)}
 .kpi{background:var(--paper);border:1px solid var(--line);border-radius:12px;padding:14px}
 .kpi .v{font-size:1.25rem;font-weight:700;margin-top:6px}.kpi .h{font-size:.74rem;color:var(--muted);margin-top:3px}
 .verde{color:var(--sage)}.terra{color:var(--terra)}
@@ -64,7 +65,7 @@ iframe.rep{width:100%;height:70vh;border:1px solid var(--line);border-radius:10p
 .toast{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);background:var(--ink);color:#fff;padding:11px 16px;border-radius:8px;font-size:.88rem;z-index:60;max-width:92vw}
 .toast.e{background:var(--red)}
 .pie{font-size:.7rem;color:var(--muted);text-align:center;margin-top:30px}
-@media (max-width:640px){ .kpis{grid-template-columns:repeat(2,1fr)} h1{font-size:1.25rem} .cab{padding:14px 16px} }
+@media (max-width:640px){ .kpis,.kpis.tres{grid-template-columns:repeat(2,1fr)} h1{font-size:1.25rem} .cab{padding:14px 16px} }
 </style>
 </head>
 <body>
@@ -164,21 +165,30 @@ function cargarVista(){
   const cap = t => t.replace(/^./, c => c.toUpperCase());
   const filtro = P.informes.length > 1 ? '<select id="fMes" class="fmes" aria-label="Filtrar por mes"><option value="">Todos los meses</option>' +
     P.informes.map(i => '<option value="' + esc(i.periodo) + '"' + (i.periodo === mesSel ? ' selected' : '') + '>' + esc(cap(mesTxt(i.periodo))) + '</option>').join('') + '</select>' : '';
-  const kpis = [
+  const solo = !!P.solo_pagos;   // arriendo a canon fijo o valor acordado: solo pagos y soportes
+  const ultPago = (P.informes.find(i => i.pagado) || null);
+  const kpis = solo ? [
+    { t:'Saldo pendiente', v: cop(Math.abs(saldo)), h: saldo > 0 ? 'Por pagarte · a ' + (U ? mesTxt(U.periodo) : '') : saldo < 0 ? 'A favor de BLÜM GROUP' : 'Al día', c: saldo < 0 ? 'terra' : 'verde' },
+    { t: mesSel ? 'Valor del mes' : 'Último mes', v: U ? cop(U.resultado_mes) : '—', h: U ? mesTxt(U.periodo) : 'Aún no hay pagos' },
+    { t:'Último pago', v: ultPago ? cop(ultPago.pagado) : '—', h: ultPago && ultPago.pagos.length ? 'El ' + fecha(ultPago.pagos[ultPago.pagos.length - 1].fecha) : '' }
+  ] : [
     { t:'Saldo acumulado', v: cop(Math.abs(saldo)), h: favor + (U ? ' · a ' + mesTxt(U.periodo) : ''), c: saldo < 0 ? 'terra' : 'verde' },
     { t: mesSel ? 'Cierre del mes' : 'Último cierre', v: U ? cop(U.resultado_mes) : '—', h: U ? 'Saldo del periodo · ' + mesTxt(U.periodo) : 'Aún no hay cierres' },
     { t:'Ocupación', v: U ? U.ocupacion + ' %' : '—', h: U ? U.noches + ' noches en ' + MESL[Number(U.periodo.slice(5,7)) - 1] : '' },
     { t:'Próximas reservas', v: String(P.proximas.filter(r => !r.en_curso).length), h: P.proximas.some(r => r.en_curso) ? 'Hay huéspedes ahora' : 'Próximos 4 meses' }
   ];
   $('pCuerpo').innerHTML =
-    '<div class="kpis">' + kpis.map(k => '<div class="kpi"><div class="eti">' + esc(k.t) + '</div><div class="v ' + (k.c || '') + '">' + esc(k.v) + '</div><div class="h">' + esc(k.h) + '</div></div>').join('') + '</div>' +
-    '<div class="card"><div class="tit-card fila-tit"><span>Informes de cierre</span>' + filtro + '</div>' +
-      (lista.length ? lista.map(i => '<div class="fila click" data-m="' + esc(i.periodo) + '"><div><div class="t1">' + esc(mesTxt(i.periodo).replace(/^./, c => c.toUpperCase())) + '</div><div class="t2">' + i.noches + ' noches · ingresos ' + cop(i.ingresos) + ' · gastos ' + cop(i.gastos) + '</div></div>' +
+    '<div class="kpis' + (solo ? ' tres' : '') + '">' + kpis.map(k => '<div class="kpi"><div class="eti">' + esc(k.t) + '</div><div class="v ' + (k.c || '') + '">' + esc(k.v) + '</div><div class="h">' + esc(k.h) + '</div></div>').join('') + '</div>' +
+    '<div class="card"><div class="tit-card fila-tit"><span>' + (solo ? 'Pagos' : 'Informes de cierre') + '</span>' + filtro + '</div>' +
+      (lista.length ? lista.map(i => i.solo_pagos
+        ? '<div class="fila click" data-m="' + esc(i.periodo) + '"><div><div class="t1">' + esc(cap(mesTxt(i.periodo))) + '</div><div class="t2">' + (i.canon ? 'Canon de arrendamiento' : 'Valor acordado') + (i.pagado ? ' · pagado ' + (i.pagos.length ? 'el ' + esc(fecha(i.pagos[i.pagos.length - 1].fecha)) : '') : ' · pago pendiente') + '</div></div>' +
+          '<div class="num"><div class="t1">' + cop(i.pagado || i.resultado_mes) + '</div><div class="t2">Ver soporte ›</div></div></div>'
+        : '<div class="fila click" data-m="' + esc(i.periodo) + '"><div><div class="t1">' + esc(mesTxt(i.periodo).replace(/^./, c => c.toUpperCase())) + '</div><div class="t2">' + i.noches + ' noches · ingresos ' + cop(i.ingresos) + ' · gastos ' + cop(i.gastos) + '</div></div>' +
         '<div class="num"><div class="t1 ' + (i.resultado_mes < 0 ? 'terra' : '') + '">' + cop(i.resultado_mes) + '</div><div class="t2">Ver informe ›</div></div></div>').join('')
-        : '<div class="vacio">Tu primer informe aparecerá aquí cuando cerremos el mes.</div>') + '</div>' +
-    '<div class="card"><div class="tit-card">Reservas en curso y próximas</div>' +
+        : '<div class="vacio">' + (solo ? 'Aquí verás cada pago con su soporte.' : 'Tu primer informe aparecerá aquí cuando cerremos el mes.') + '</div>') + '</div>' +
+    (solo ? '' : '<div class="card"><div class="tit-card">Reservas en curso y próximas</div>' +
       (P.proximas.length ? P.proximas.map(r => '<div class="fila"><div><div class="t1">' + esc(fecha(r.checkin)) + ' → ' + esc(fecha(r.checkout)) + (r.en_curso ? ' <span class="chip">En curso</span>' : '') + '</div><div class="t2">' + r.noches + ' noche' + (r.noches > 1 ? 's' : '') + (r.personas ? ' · ' + r.personas + ' huésped' + (r.personas > 1 ? 'es' : '') : '') + ' · ' + esc(r.plataforma) + '</div></div><div class="num t2">' + esc(r.huesped) + '</div></div>').join('')
-        : '<div class="vacio">No hay reservas próximas registradas.</div>') + '</div>';
+        : '<div class="vacio">No hay reservas próximas registradas.</div>') + '</div>');
   $('pCuerpo').querySelectorAll('.fila.click').forEach(f => f.onclick = () => verInforme(actual, f.dataset.m));
   if ($('fMes')) $('fMes').onchange = e => { mesSel = e.target.value; cargarVista(); };
 }
@@ -196,7 +206,8 @@ function cerrarModal(){ const m = $('modal'); if (m) m.remove(); }
 document.addEventListener('keydown', e => { if (e.key === 'Escape') cerrarModal(); });
 
 async function verInforme(pid, periodo){
-  const m = modal('Informe de ' + mesTxt(periodo), '<div class="esq" style="height:300px"></div>');
+  const Pp = datos.propiedades.find(p => p.id === pid), Ii = Pp && Pp.informes.find(i => i.periodo === periodo);
+  const m = modal((Ii && Ii.solo_pagos ? 'Soporte de pago · ' : 'Informe de ') + mesTxt(periodo), '<div class="esq" style="height:300px"></div>');
   let r; try { r = await api('p_informe', { propiedad_id: pid, periodo }); } catch(e){ m.querySelector('.esq').outerHTML = '<div class="err">' + esc(e.message) + '</div>'; return; }
   m.querySelector('.caja').innerHTML = '<div class="mcab"><h2>' + esc(r.propiedad) + ' · ' + esc(mesTxt(periodo)) + '</h2><button class="cerrar" aria-label="Cerrar">×</button></div>' +
     '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px"><button class="btn sec" id="bPdf">Descargar / imprimir PDF</button></div>' +

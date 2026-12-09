@@ -1292,18 +1292,33 @@ async function fichaReserva(r){
         '<div>'+esc(h.antes.checkin)+' → '+esc(h.antes.checkout)+' ('+h.antes.noches+' n) · neto '+cop(h.antes.neto_total)+'  ⟶  <b>'+esc(h.despues.checkin)+' → '+esc(h.despues.checkout)+' ('+h.despues.noches+' n) · neto '+cop(h.despues.neto_total)+'</b></div></div>').join('') : '';
     const acc = [{ t:'Cerrar', sec:true, fn:cerrarModal }];
     if (esAdmin() && R.estado_reserva!=='Cancelada' && P) acc.unshift({ t:'Modificar reserva', fn:() => modificarReservaUI(Object.assign({ propiedad:r.propiedad }, R)) });
+    if (esAdmin() && R.estado_reserva!=='Cancelada' && P) acc.unshift({ t: R.valor_fijo_propietario != null ? 'Cambiar valor fijo' : 'Valor fijo al propietario', sec:true, fn:() => valorFijoUI(Object.assign({ propiedad:r.propiedad }, R)) });
     return modal(R.huesped, '<div class="sub">'+esc(R.codigo)+' · '+esc(R.plataforma)+(R.estado_reserva==='Modificada'?' · modificada':'')+'</div>'+
       dato('Propiedad', esc(r.propiedad))+dato('Llegada', fechaLarga(R.checkin,conAnio))+dato('Salida', fechaLarga(R.checkout,conAnio))+
       dato('Noches', R.noches)+dato('Huéspedes', R.personas||'—')+
       (R.tarifa_noches?dato('Tarifa noches', cop(R.tarifa_noches)):'')+(R.tarifa_aseo?dato('Aseo', cop(R.tarifa_aseo)):'')+
       (R.comision_plataforma?dato('Comisión plataforma', cop(R.comision_plataforma)):'')+
-      dato('Neto', '<b>'+cop(R.neto)+'</b>')+dato('Pagos', chipCuadre(R.cuadre))+
+      dato('Neto', '<b>'+cop(R.neto)+'</b>')+(R.valor_fijo_propietario != null ? dato('Al propietario (valor acordado)', '<b>'+cop(R.valor_fijo_propietario)+'</b> · sin comisión') : '')+dato('Pagos', chipCuadre(R.cuadre))+
       (P && !det ? '' : '<h3 class="tit-card" style="margin-top:16px">Pagos recibidos</h3>'+pagos)+hist, acc);
   };
   let det = true;
   const m0 = pintar(Object.assign({}, r, { cuadre:r.cuadre }), null, null);
   try { const x = await api('reserva', { codigo:r.codigo }); det = x.detalle_pagos !== false; if ($('modal') === m0) pintar(x.reserva, x.pagos, x.historial); }
   catch(e){ toast(e.message, true); }
+}
+/* Negociación especial: al propietario se le liquida un valor fijo por esta reserva (sin comisión); el resto es de BLÜM */
+function valorFijoUI(R){
+  const m = modal('Valor fijo al propietario', '<div class="sub">'+esc(R.codigo)+' · '+esc(R.huesped)+' · '+esc(R.propiedad||'')+' · neto '+cop(R.neto)+'</div>'+
+    '<p class="nota-p">En la liquidación del propietario esta reserva va por este valor, sin comisión. Déjalo vacío para volver al cálculo normal del contrato.</p>'+
+    '<label>Valor para el propietario</label><input id="vfV" type="number" min="0" step="1" value="'+(R.valor_fijo_propietario != null ? esc(R.valor_fijo_propietario) : '')+'">'+
+    '<label>Motivo del acuerdo</label><input id="vfM" placeholder="Ej. noches de alta demanda negociadas con la propietaria">', [
+    { t:'Cancelar', sec:true, fn:cerrarModal },
+    { t:'Guardar', fn: async b => {
+      b.disabled = true;
+      try { const r = await api('valorFijoReserva', { codigo:R.codigo, valor:m.querySelector('#vfV').value, motivo:m.querySelector('#vfM').value });
+        toast(r.valor == null ? 'Valor fijo quitado' : 'Valor fijo guardado ✓'); cerrarModal(); }
+      catch(e){ toast(e.message, true); b.disabled = false; }
+    } }]);
 }
 function modificarReservaUI(R){
   const dir = R.plataforma==='Directo';
@@ -1375,9 +1390,13 @@ const ETQ = {
   modalidad:'Modalidad del contrato', comision_pct:'Comisión BLÜM (%)', base_comision:'Base de comisión', costo_financiero_pct:'Costo financiero (%)',
   modelo_aseo:'Modelo de aseo', iva_comision_asume:'IVA de la comisión lo asume', gmf_asume:'4x1000 lo asume', retainer_mensual:'Retainer mensual',
   vigente_desde:'Vigente desde', vigente_hasta:'Vigente hasta', propiedad_id:'Propiedad', servicio:'Servicio', tipo_ref:'Tipo de referencia',
-  referencia:'Referencia de pago', dia_limite:'Día límite de pago', valor_ref:'Valor de referencia', negocio:'Negocio'
+  referencia:'Referencia de pago', dia_limite:'Día límite de pago', valor_ref:'Valor de referencia', negocio:'Negocio',
+  esquema:'Esquema', canon_mensual:'Canon mensual', canon_desde:'Primer mes de canon', retencion_pct:'Retención en la fuente (%)',
+  dia_pago:'Día límite de pago del canon', cuenta_pago:'Cuenta para el pago', envio_propietario:'Qué recibe el propietario', prorroga_meses:'Prórroga automática (meses)', no_renovar:'No renovar'
 };
-const AYUDA = { modelo_aseo:'A: ingreso y gasto de aseo son de BLÜM · B: el ingreso cubre el gasto, la diferencia es de BLÜM', vigente_hasta:'Déjalo vacío si sigue vigente' };
+const AYUDA = { modelo_aseo:'A: ingreso y gasto de aseo son de BLÜM · B: el ingreso cubre el gasto, la diferencia es de BLÜM', vigente_hasta:'Déjalo vacío si sigue vigente',
+  esquema:'Canon fijo: BLÜM arrienda el inmueble, las reservas son de BLÜM y al propietario se le paga el canon', canon_desde:'Mes del primer canon (ej. 2026-12)',
+  retencion_pct:'3,5 % en arriendo de inmuebles; 0 si no aplica', envio_propietario:'Solo soporte: sin informe mensual ni detalle de reservas', prorroga_meses:'Con prórroga el arriendo sigue después de "vigente hasta" hasta que marques "No renovar"', no_renovar:'Sí: termina en "vigente hasta"' };
 
 async function cargarDirectorio(forzar){
   if (dir && !forzar) pintarDirectorio();
@@ -1444,7 +1463,7 @@ function abrirFichaPropiedad(id){
       dato('Inicio', esc(p.fecha_inicio||'—'))+dato('Estado', p.activa==='No'?'Inactiva':'Activa')+
     '</div>'+(p.notas?'<p class="sub" style="margin-top:8px">'+esc(p.notas)+'</p>':'')+
     '<div class="seccion"><h3>Contratos <button class="btn sec chico" data-nuevo="contrato">＋ Nuevo</button></h3>'+
-      (contratos.length ? '<table class="tabla">'+contratos.map(c => '<tr class="click" data-c="'+esc(c.id)+'"><td>'+esc(c.modalidad||'—')+'<div class="eti">'+esc(c.vigente_desde||'')+' → '+esc(c.vigente_hasta||'hoy')+'</div></td><td class="num-r">'+pct(c.comision_pct)+'</td><td>'+esc(c.base_comision||'')+'</td><td>'+(c.vigente?'<span class="chip v">Vigente</span>':'<span class="chip">Cerrado</span>')+'</td></tr>').join('')+'</table>' : '<div class="vacio">Sin contratos</div>')+'</div>'+
+      (contratos.length ? '<table class="tabla">'+contratos.map(c => '<tr class="click" data-c="'+esc(c.id)+'"><td>'+esc(c.modalidad||'—')+'<div class="eti">'+esc(c.vigente_desde||'')+' → '+esc(c.vigente_hasta||'hoy')+'</div></td><td class="num-r">'+(c.esquema==='Canon fijo'?'Canon '+cop(c.canon_mensual):pct(c.comision_pct))+'</td><td>'+esc(c.esquema==='Canon fijo'?'Arriendo':c.base_comision||'')+'</td><td>'+(c.vigente?'<span class="chip v">Vigente</span>':'<span class="chip">Cerrado</span>')+'</td></tr>').join('')+'</table>' : '<div class="vacio">Sin contratos</div>')+'</div>'+
     '<div class="seccion"><h3>Servicios <button class="btn sec chico" data-nuevo="servicio">＋ Agregar</button></h3>'+
       (servicios.length ? '<table class="tabla">'+servicios.map(s => '<tr class="click" data-s="'+esc(s.id)+'"><td>'+esc(s.servicio)+'<div class="eti">'+esc(s.tipo_ref||'')+' '+esc(s.referencia||'')+'</div></td><td>Día '+esc(s.dia_limite||'—')+'</td><td class="num-r">'+(s.valor_ref?cop(s.valor_ref):'')+'</td><td>'+(s.activo==='No'?'<span class="chip">Inactivo</span>':'')+'</td></tr>').join('')+'</table>' : '<div class="vacio">Sin servicios a cargo de BLÜM</div>')+'</div>'+
     '<div class="seccion"><h3>Anuncios de Airbnb'+(esAdmin()?' <button class="btn sec chico" data-nuevo="anuncio">＋ Agregar</button>':'')+'</h3>'+(anuncios.length ? anuncios.map(a => '<div class="dato"><span>'+esc(a.titulo||'Anuncio')+'</span><span><a href="https://www.airbnb.com/rooms/'+esc(a.anuncio_id)+'" target="_blank" rel="noopener">'+esc(a.anuncio_id)+'</a></span></div>').join('') : '<div class="sub">Sin anuncios. Agrega el enlace del anuncio de Airbnb para que sus reservas y pagos se registren solos.</div>')+'</div>';
@@ -1473,7 +1492,7 @@ function pintarContratos(){
   const solo = $('fcEstado').value==='vigentes', tipo = $('fcTipo').value;
   const lista = dir.contratos.filter(c => (!solo || c.vigente) && (!tipo || c.aplica_a===tipo)).sort((a,b) => String(a.ref_nombre).localeCompare(b.ref_nombre) || String(b.vigente_desde).localeCompare(a.vigente_desde));
   $('tContratos').innerHTML = lista.length ? '<table class="tabla"><tr><th>Propiedad / cliente</th><th>Modalidad</th><th class="num-r">Comisión</th><th>Base</th><th>Aseo</th><th>IVA</th><th>4x1000</th><th class="num-r">Retainer</th><th>Vigencia</th></tr>'+
-    lista.map(c => '<tr class="click" data-id="'+esc(c.id)+'"><td><b>'+esc(c.ref_nombre||c.ref_id)+'</b></td><td>'+esc(c.modalidad||(c.aplica_a==='Cliente'?'Consultoría':'—'))+'</td><td class="num-r">'+(c.aplica_a==='Cliente'?'—':pct(c.comision_pct))+'</td><td>'+esc(c.base_comision||'—')+'</td><td>'+(c.aplica_a==='Cliente'||c.modalidad!=='Renta corta'?'—':(c.modelo_aseo?esc(c.modelo_aseo):'<span class="terra">Falta</span>'))+'</td><td>'+esc(c.iva_comision_asume||'—')+'</td><td>'+esc(c.gmf_asume||'—')+'</td><td class="num-r">'+(c.retainer_mensual?cop(c.retainer_mensual):'—')+'</td><td>'+esc(c.vigente_desde||'—')+' → '+esc(c.vigente_hasta||'hoy')+'</td></tr>').join('')+'</table>'
+    lista.map(c => '<tr class="click" data-id="'+esc(c.id)+'"><td><b>'+esc(c.ref_nombre||c.ref_id)+'</b></td><td>'+esc(c.modalidad||(c.aplica_a==='Cliente'?'Consultoría':'—'))+'</td><td class="num-r">'+(c.aplica_a==='Cliente'?'—':c.esquema==='Canon fijo'?'Canon '+cop(c.canon_mensual):pct(c.comision_pct))+'</td><td>'+esc(c.base_comision||'—')+'</td><td>'+(c.aplica_a==='Cliente'||c.modalidad!=='Renta corta'?'—':(c.modelo_aseo?esc(c.modelo_aseo):'<span class="terra">Falta</span>'))+'</td><td>'+esc(c.iva_comision_asume||'—')+'</td><td>'+esc(c.gmf_asume||'—')+'</td><td class="num-r">'+(c.retainer_mensual?cop(c.retainer_mensual):'—')+'</td><td>'+esc(c.vigente_desde||'—')+' → '+esc(c.vigente_hasta||'hoy')+'</td></tr>').join('')+'</table>'
     : '<div class="vacio">Sin contratos</div>';
   $('tContratos').querySelectorAll('tr[data-id]').forEach(r => r.onclick = () => abrirEditor('Contratos', dir.contratos.find(c => c.id===r.dataset.id)));
 }
@@ -1540,6 +1559,7 @@ function abrirEditor(hoja, reg, preset){
     else if (t==='pct') input = '<input type="number" step="0.1" min="0" max="100" data-c="'+c+'" value="'+(v===''?'':Math.round(Number(v)*1000)/10)+'">';
     else if (t==='num') input = '<input type="number" data-c="'+c+'" value="'+esc(v)+'">';
     else if (t==='dia') input = '<input type="number" min="1" max="31" data-c="'+c+'" value="'+esc(v)+'">';
+    else if (t==='mes') input = '<input type="month" data-c="'+c+'" value="'+esc(String(v).slice(0,7))+'" placeholder="AAAA-MM">';
     else if (t==='tel') input = '<input type="tel" data-c="'+c+'" value="'+esc(v)+'" placeholder="300 123 4567">';
     else if (t==='correo') input = '<input type="email" data-c="'+c+'" value="'+esc(v)+'">';
     else if (c==='notas') input = '<textarea data-c="'+c+'">'+esc(v)+'</textarea>';
@@ -1843,7 +1863,7 @@ function pintarLiquidaciones(){
     { t:'Saldo a favor de propietarios', v:cop(aPagar), h:U.filter(x=>x.saldo_final>0).length+' propiedad(es)'+(varios?' · saldo al último mes elegido':'') },
     { t:'Saldo a favor de BLÜM', v:cop(aCobrar), h:U.filter(x=>x.saldo_final<0).length+' propiedad(es)'+(varios?' · saldo al último mes elegido':'') }
   ].map(x => '<div class="kpi"><div class="eti">'+esc(x.t)+'</div><div class="v">'+x.v+'</div><div class="h">'+esc(x.h)+'</div></div>').join('');
-  const fila = x => '<tr class="click" data-p="'+esc(x.propiedad_id)+'" data-m="'+esc(x.periodo)+'"><td><b>'+esc(x.propiedad)+'</b><div class="eti">'+esc(x.propietario)+(varios?' · '+esc(mesTxt(x.periodo)):'')+'</div></td><td class="num-r">'+x.noches+'</td><td class="num-r">'+cop(x.ingresos)+'</td><td class="num-r">'+cop(x.comision)+'</td><td class="num-r">'+cop(x.gastos)+'</td><td class="num-r">'+cop(x.depositos)+'</td><td class="num-r">'+cop(x.saldo_anterior)+'</td><td class="num-r">'+cop(x.pagos)+'</td><td class="num-r"><b class="'+(x.saldo_final<0?'terra':'')+'">'+cop(x.saldo_final)+'</b><div class="eti">'+saldoTxt(x.saldo_final)+'</div>'+pagadoTxt(x)+'</td><td>'+(x.cerrado?'<span class="chip ok">Cerrado</span>'+(x.enviado?' <span class="chip ok">Enviado</span>':''):'<span class="chip">Borrador</span>')+(x.avisos?'<div class="eti terra">'+x.avisos+' aviso'+(x.avisos>1?'s':'')+'</div>':'')+'</td></tr>';
+  const fila = x => '<tr class="click" data-p="'+esc(x.propiedad_id)+'" data-m="'+esc(x.periodo)+'"><td><b>'+esc(x.propiedad)+'</b><div class="eti">'+esc(x.propietario)+(varios?' · '+esc(mesTxt(x.periodo)):'')+'</div></td><td class="num-r">'+x.noches+'</td><td class="num-r">'+cop(x.ingresos)+(x.canon?'<div class="eti">+ canon '+cop(x.canon)+'</div>':'')+'</td><td class="num-r">'+cop(x.comision)+'</td><td class="num-r">'+cop(x.gastos)+'</td><td class="num-r">'+cop(x.depositos)+'</td><td class="num-r">'+cop(x.saldo_anterior)+'</td><td class="num-r">'+cop(x.pagos)+'</td><td class="num-r"><b class="'+(x.saldo_final<0?'terra':'')+'">'+cop(x.saldo_final)+'</b><div class="eti">'+saldoTxt(x.saldo_final)+'</div>'+pagadoTxt(x)+'</td><td>'+(x.cerrado?'<span class="chip ok">Cerrado</span>'+(x.enviado?' <span class="chip ok">Enviado</span>':''):'<span class="chip">Borrador</span>')+(x.avisos?'<div class="eti terra">'+x.avisos+' aviso'+(x.avisos>1?'s':'')+'</div>':'')+(x.solo_soporte?'<div class="eti">solo soporte</div>':'')+'</td></tr>';
   const subt = (t, F) => '<tr class="subt"><td>'+esc(t)+'</td><td class="num-r">'+F.reduce((a,x)=>a+x.noches,0)+'</td>'+['ingresos','comision','gastos','depositos'].map(c => '<td class="num-r">'+cop(F.reduce((a,x)=>a+(Number(x[c])||0),0))+'</td>').join('')+'<td></td><td class="num-r">'+cop(F.reduce((a,x)=>a+(Number(x.pagos)||0),0))+'</td><td></td><td></td></tr>';
   let cuerpo = '';
   if (varios) meses.forEach(m => { const F = filas.filter(x => x.periodo===m); if (F.length) cuerpo += F.map(fila).join('') + subt('Total '+mesTxt(m), F); });
@@ -1857,19 +1877,26 @@ function tablaLiq(cols, filas){ return filas.length ? '<div class="tabla-wrap"><
 function htmlLiquidacion(L){
   const pct = L.contrato ? Math.round(L.contrato.comision_pct*1000)/10 : 0;
   const res = tablaLiq([{t:'Huésped'},{t:'Fechas'},{t:'Noches',n:1},{t:'Valor del mes',n:1}], L.reservas.map(r =>
-    '<tr><td>'+esc(r.huesped)+'<div class="eti">'+esc(r.plataforma)+' · '+esc(r.codigo)+(r.cobrado_por==='Propietario'?' · cobró el propietario':'')+'</div></td><td>'+esc(r.checkin)+' → '+esc(r.checkout)+'</td><td class="num-r">'+r.noches_mes+(r.noches_mes!==r.noches?' de '+r.noches:'')+'</td><td class="num-r">'+cop(r.valor_mes)+'</td></tr>'));
+    '<tr><td>'+esc(r.huesped)+'<div class="eti">'+esc(r.plataforma)+' · '+esc(r.codigo)+(r.cobrado_por==='Propietario'?' · cobró el propietario':'')+(r.valor_fijo?' · <b>valor acordado</b> (neto real '+cop(r.neto_real_mes)+')':'')+'</div></td><td>'+esc(r.checkin)+' → '+esc(r.checkout)+'</td><td class="num-r">'+r.noches_mes+(r.noches_mes!==r.noches?' de '+r.noches:'')+'</td><td class="num-r">'+cop(r.valor_mes)+'</td></tr>'));
+  const cc = L.contrato_canon, rb = L.reservas_blum || [];
+  const resBlum = rb.length ? '<h3 class="tit-card" style="margin-top:14px">Reservas de BLÜM (arriendo) · '+(L.noches_blum||0)+' noches <span class="eti">no van al propietario</span></h3>'+
+    tablaLiq([{t:'Huésped'},{t:'Fechas'},{t:'Noches',n:1},{t:'Neto del mes',n:1}], rb.map(r => '<tr><td>'+esc(r.huesped)+'<div class="eti">'+esc(r.plataforma)+' · '+esc(r.codigo)+'</div></td><td>'+esc(r.checkin)+' → '+esc(r.checkout)+'</td><td class="num-r">'+r.noches_mes+(r.noches_mes!==r.noches?' de '+r.noches:'')+'</td><td class="num-r">'+cop(r.neto_mes)+'</td></tr>')) : '';
+  const recs = (L.recordatorios||[]).length ? '<div class="nota-p" style="margin-top:10px">'+L.recordatorios.map(t => '📌 '+esc(t)).join('<br>')+'</div>' : '';
   const lista = (a) => tablaLiq([{t:'Fecha'},{t:'Concepto'},{t:'Valor',n:1}], a.map(g => '<tr><td>'+esc(g.fecha)+'</td><td>'+esc(g.categoria)+'<div class="eti">'+esc(g.detalle)+(g.estado!=='Verificado'?' · '+esc(g.estado):'')+'</div></td><td class="num-r">'+cop(g.valor)+'</td></tr>'));
   const fila = (t, v, cls) => '<span'+(cls?' class="'+cls+'"':'')+'>'+esc(t)+'</span><span class="num-r'+(cls?' '+cls:'')+'">'+v+'</span>';
-  return '<div class="sub">'+esc(L.propietario)+' · '+esc(mesTxt(L.periodo))+(L.contrato?' · comisión '+pct+' % sobre '+esc(L.contrato.base.toLowerCase()):'')+'</div>'+
-    (L.avisos && L.avisos.length ? '<div class="msg-err" style="margin-top:10px">'+L.avisos.map(esc).join('<br>')+'</div>' : '')+
-    '<h3 class="tit-card" style="margin-top:14px">Reservas · '+L.noches+' noches</h3>'+res+
+  return '<div class="sub">'+esc(L.propietario)+' · '+esc(mesTxt(L.periodo))+(L.contrato?' · comisión '+pct+' % sobre '+esc(L.contrato.base.toLowerCase()):'')+
+      (cc?' · arriendo a canon fijo '+cop(cc.canon_mensual)+' desde '+esc(cc.desde)+(cc.hasta?' hasta '+esc(cc.hasta):''):'')+(L.solo_soporte?' · <b>recibe solo soporte de pago</b>':'')+'</div>'+
+    (L.avisos && L.avisos.length ? '<div class="msg-err" style="margin-top:10px">'+L.avisos.map(esc).join('<br>')+'</div>' : '')+recs+
+    (L.reservas.length || !rb.length ? '<h3 class="tit-card" style="margin-top:14px">Reservas · '+L.noches+' noches</h3>'+res : '')+resBlum+
     '<h3 class="tit-card" style="margin-top:14px">Gastos a cargo del propietario</h3>'+lista(L.gastos)+
     (L.depositos.length?'<h3 class="tit-card" style="margin-top:14px">Depósitos del propietario</h3>'+lista(L.depositos):'')+
     (L.pagos.length?'<h3 class="tit-card" style="margin-top:14px">Pagos al propietario en el mes</h3>'+lista(L.pagos):'')+
     '<div class="liq-tot">'+fila('Ingresos por reservas (neto de plataforma)', cop(L.ingresos))+fila('− Administración BLÜM'+(pct?' ('+pct+' %)':''), cop(L.comision))+
     fila('= Margen de contribución', cop(L.ingresos - L.comision), 'fin')+
     (L.cobrado_propietario?fila('− Cobrado directo por el propietario', cop(L.cobrado_propietario)):'')+fila('− Gastos operativos a cargo del propietario', cop(L.total_gastos))+
-    (L.total_depositos?fila('+ Depósitos del propietario', cop(L.total_depositos)):'')+fila('= Saldo del periodo ('+mesTxt(L.periodo)+')', cop(L.resultado_mes), 'fin')+
+    (L.total_depositos?fila('+ Depósitos del propietario', cop(L.total_depositos)):'')+
+    (L.canon?fila('+ Canon de arrendamiento ('+mesTxt(L.periodo)+')', cop(L.canon)):'')+(L.retencion?fila('− Retención en la fuente', cop(L.retencion)):'')+
+    fila('= Saldo del periodo ('+mesTxt(L.periodo)+')', cop(L.resultado_mes), 'fin')+
     fila('+ Saldo acumulado anterior (a '+mesTxt(mesAnteriorTxt(L.periodo))+')'+(L.anterior_cerrado?'':' · provisional'), cop(L.saldo_anterior))+
     (L.total_pagos?fila('− Pagos al propietario en '+mesTxt(L.periodo), cop(L.total_pagos)):'')+
     fila('= Saldo acumulado '+saldoTxt(L.saldo_final).toLowerCase()+' (a '+mesTxt(L.periodo)+')', cop(Math.abs(L.saldo_final)), 'fin'+(L.saldo_final<0?' terra':''))+
@@ -1888,7 +1915,7 @@ async function verLiquidacion(pid, periodo){
   let L; try { L = await api('liquidacion', { propiedad_id: pid, periodo }); } catch(e){ return toast(e.message, true); }
   if (L.antes_del_inicio) return modal(L.propiedad, '<div class="sub">Esta propiedad se liquida desde el mes siguiente a '+esc(mesTxt(L.inicio))+'.</div>', [{ t:'Cambiar saldo inicial', sec:true, fn: () => saldoInicialProp(L) }]);
   const acc = [{ t:'Imprimir reporte', sec:true, fn: () => imprimirLiquidacion(L) }];
-  if (L.cerrado) acc.push({ t:'Enviar reporte', fn: () => enviarReporteUI(pid, periodo) });
+  if (L.cerrado) acc.push({ t: L.solo_soporte ? 'Enviar soporte de pago' : 'Enviar reporte', fn: () => enviarReporteUI(pid, periodo) });
   if ((periodo===LIQ_INICIO || L.primer_mes) && !L.cerrado) acc.unshift({ t:'Saldo inicial', sec:true, fn: () => saldoInicialProp(L) });
   if (L.cerrado) acc.push({ t:'Reabrir', sec:true, fn: async b => {
     const motivo = prompt('¿Por qué reabres '+mesTxt(periodo)+' de '+L.propiedad+'?'); if (!motivo || motivo.trim().length<5) return toast('Escribe el motivo', true);
