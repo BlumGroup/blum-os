@@ -71,6 +71,8 @@ main{padding:24px 28px 60px;max-width:1120px}
 .vence{display:flex;justify-content:space-between;align-items:center;padding:9px 0;border-bottom:1px solid var(--line);font-size:.86rem;gap:8px}
 .vence:last-child{border-bottom:none}
 .vence.click{cursor:pointer}
+.opc-re{display:grid;gap:8px;margin-top:6px}.opc-re .radio{display:flex;gap:8px;align-items:flex-start;padding:10px 12px;border:1px solid var(--line);border-radius:8px;cursor:pointer;font-weight:400}
+.hist-re{padding:8px 0;border-bottom:1px dashed var(--line);font-size:.85rem}.hist-re:last-child{border-bottom:none}
 .fs-pago{display:flex;justify-content:space-between;align-items:flex-start;gap:10px;padding:4px 0}.fs-pago+.fs-pago{border-top:1px dashed var(--line)}
 .fs-acc{display:flex;gap:6px;align-items:center;flex-wrap:wrap;justify-content:flex-end}
 .fs-meses td{vertical-align:top}
@@ -2014,7 +2016,8 @@ function htmlLiquidacion(L){
     (L.total_depositos?fila('+ Depósitos del propietario', cop(L.total_depositos)):'')+
     (L.canon?fila('+ Canon de arrendamiento ('+mesTxt(L.periodo)+')', cop(L.canon)):'')+(L.retencion?fila('− Retención en la fuente ('+String(Math.round(((L.contrato_canon&&L.contrato_canon.retencion_pct)||L.retencion/L.canon)*1000)/10).replace('.',',')+' %)', cop(L.retencion)):'')+
     fila('= Saldo del periodo ('+mesTxt(L.periodo)+')', cop(L.resultado_mes), 'fin')+
-    fila('+ Saldo acumulado anterior (a '+mesTxt(mesAnteriorTxt(L.periodo))+')'+(L.anterior_cerrado?'':' · provisional'), cop(L.saldo_anterior))+
+    (L.ajuste_anterior ? fila('+ Saldo anterior informado (a '+mesTxt(L.ajuste_anterior.periodo)+')', cop(L.ajuste_anterior.informado))+fila('± Ajuste al informe de '+mesTxt(L.ajuste_anterior.periodo), cop(L.ajuste_anterior.diferencia))
+      : fila('+ Saldo acumulado anterior (a '+mesTxt(mesAnteriorTxt(L.periodo))+')'+(L.anterior_cerrado?'':' · provisional'), cop(L.saldo_anterior)))+
     (L.total_pagos?fila('− Pagos al propietario en '+mesTxt(L.periodo), cop(L.total_pagos)):'')+
     fila('= Saldo acumulado '+saldoTxt(L.saldo_final).toLowerCase()+' (a '+mesTxt(L.periodo)+')', cop(Math.abs(L.saldo_final)), 'fin'+(L.saldo_final<0?' terra':''))+
     (L.pagado_despues ? fila('Pagado el '+fechaCorta(L.pagado_despues.fecha)+(L.pagado_despues.por_verificar?' · por verificar':' ✓')+' (se descuenta en '+mesTxt(mesSiguienteTxt(L.periodo))+')', cop(L.pagado_despues.valor), 'pagado') : '')+'</div>';
@@ -2028,15 +2031,40 @@ function pagadoTxt(x){
   return '<div class="eti pagado'+(p.por_verificar?' pend':'')+'">Pagado el '+esc(fechaCorta(p.fecha))+(p.por_verificar?' · por verificar':' ✓')+
     (cuadra ? '' : '<br>'+cop(p.valor)+(x.saldo_final > 0 ? ' · '+(dif > 0 ? 'de más ' : 'falta ')+cop(Math.abs(dif)) : ''))+'</div>';
 }
+/* Reabrir un mes: el cierre anterior queda en el historial; si el informe ya se envió, el encargado decide qué pasa con él */
+function reabrirUI(L, pid, periodo){
+  const env = !!L.reporte_enviado_en;
+  const md = modal('Reabrir '+mesTxt(periodo)+' · '+L.propiedad,
+    '<div class="sub">El cierre actual no se borra: queda guardado en el historial del mes'+(env?' junto con la copia del informe enviado':'')+'.</div>'+
+    '<form id="fRe"><label>¿Por qué lo reabres?</label><textarea name="motivo" rows="2" maxlength="300" placeholder="Ej.: llegó la factura de energía de noviembre"></textarea>'+
+    (env ? '<label>El propietario ya recibió el informe el '+esc(L.reporte_enviado_en)+'. ¿Qué pasa con él?</label>'+
+      '<div class="opc-re"><label class="radio"><input type="radio" name="decision" value="Enviar versión corregida"> <span><b>Enviar una versión corregida</b><br><span class="eti">Al cerrar de nuevo, el informe sale como "Versión corregida".</span></span></label>'+
+      '<label class="radio"><input type="radio" name="decision" value="Ajustar en el mes siguiente"> <span><b>Ajustar en el mes siguiente</b><br><span class="eti">No se reenvía; el informe de '+esc(mesTxt(mesSiguienteTxt(periodo)))+' muestra lo informado y la línea de ajuste.</span></span></label></div>' : '')+
+    '</form><div id="reErr" class="msg-err oculto"></div>',
+    [{ t:'Cancelar', sec:true, fn: () => verLiquidacion(pid, periodo) }, { t:'Reabrir mes', fn: async b => {
+      const f = Object.fromEntries(new FormData(md.querySelector('#fRe')));
+      if (!f.motivo || f.motivo.trim().length < 5) return mostrarErr('reErr', 'Escribe por qué reabres el mes');
+      if (env && !f.decision) return mostrarErr('reErr', 'Elige qué pasa con el informe que ya se envió');
+      b.disabled = true;
+      try { await api('reabrirLiquidacion', { propiedad_id: pid, periodo, motivo: f.motivo.trim(), decision: f.decision || '' }); toast('Mes reabierto · el cierre anterior quedó en el historial'); cerrarModal(); cargarLiquidaciones(true); }
+      catch(e){ mostrarErr('reErr', e.message); b.disabled = false; }
+    } }]);
+}
+function htmlReaperturas(L){
+  const h = L.reaperturas || [];
+  if (!h.length) return '';
+  return '<div class="seccion"><h3>Historial del mes</h3>'+h.slice().reverse().map(x =>
+    '<div class="hist-re"><b>Reabierto el '+esc(x.reabierto_en)+'</b> por '+esc(x.reabierto_por)+' · '+esc(x.motivo)+
+    '<div class="eti">Cierre anterior: saldo '+cop(x.saldo_final)+(x.enviado_en?' · informe enviado el '+esc(x.enviado_en):' · sin enviar')+(x.decision?' · decisión: '+esc(x.decision):'')+
+    (x.pdf_id?' · <a href="https://drive.google.com/file/d/'+encodeURIComponent(x.pdf_id)+'/view" target="_blank" rel="noopener">ver informe enviado (PDF)</a>':'')+'</div></div>').join('')+'</div>';
+}
 async function verLiquidacion(pid, periodo){
   let L; try { L = await api('liquidacion', { propiedad_id: pid, periodo }); } catch(e){ return toast(e.message, true); }
   if (L.antes_del_inicio) return modal(L.propiedad, '<div class="sub">Esta propiedad se liquida desde el mes siguiente a '+esc(mesTxt(L.inicio))+'.</div>', [{ t:'Cambiar saldo inicial', sec:true, fn: () => saldoInicialProp(L) }]);
   const acc = [{ t:'Imprimir reporte', sec:true, fn: () => imprimirLiquidacion(L) }];
   if (L.cerrado) acc.push({ t: L.solo_soporte ? 'Enviar soporte de pago' : 'Enviar reporte', fn: () => enviarReporteUI(pid, periodo) });
   if ((periodo===LIQ_INICIO || L.primer_mes) && !L.cerrado) acc.unshift({ t:'Saldo inicial', sec:true, fn: () => saldoInicialProp(L) });
-  if (L.cerrado) acc.push({ t:'Reabrir', sec:true, fn: async b => {
-    const motivo = prompt('¿Por qué reabres '+mesTxt(periodo)+' de '+L.propiedad+'?'); if (!motivo || motivo.trim().length<5) return toast('Escribe el motivo', true);
-    b.disabled = true; try { await api('reabrirLiquidacion', { propiedad_id: pid, periodo, motivo }); toast('Mes reabierto'); cerrarModal(); cargarLiquidaciones(true); } catch(e){ toast(e.message, true); b.disabled=false; } } });
+  if (L.cerrado) acc.push({ t:'Reabrir', sec:true, fn: () => reabrirUI(L, pid, periodo) });
   else acc.push({ t:'Cerrar mes', fn: async b => {
     if (!confirm('Cerrar '+mesTxt(periodo)+' de '+L.propiedad+' con saldo final de '+cop(L.saldo_final)+'. Después no se pueden registrar ni corregir movimientos de este mes. ¿Cerrar?')) return;
     b.disabled = true;
@@ -2049,7 +2077,7 @@ async function verLiquidacion(pid, periodo){
       }
       toast('Mes cerrado ✓'); cerrarModal(); cargarLiquidaciones(true);
     } catch(e){ toast(e.message, true); b.disabled=false; } } });
-  modal(L.propiedad+(L.cerrado?' · cerrado':' · borrador'), htmlLiquidacion(L), acc);
+  modal(L.propiedad+(L.cerrado?' · cerrado':' · borrador'), htmlLiquidacion(L)+htmlReaperturas(L), acc);
 }
 function saldoInicialProp(L){
   const h = hoy().slice(0,7), cortes = []; let p = mesAnteriorTxt(LIQ_INICIO);
@@ -2090,8 +2118,11 @@ async function enviarReporteUI(pid, periodo){
       if (!r.enviado_en && !confirm('Enviar el informe a '+f.para+'?')) return;
       b.disabled = true; b.textContent = 'Enviando…'; mostrarErr('repErr', '');
       try {
-        const x = await api('enviarReporte', { propiedad_id: pid, periodo, para: f.para, asunto: f.asunto, mensaje: f.mensaje, guardar_correo: !!f.guardar, reenviar: !!r.enviado_en });
-        toast('Informe enviado a '+x.para+' ✓'); cerrarModal(); cargarLiquidaciones(true);
+        const enviar = reenviar => api('enviarReporte', { propiedad_id: pid, periodo, para: f.para, asunto: f.asunto, mensaje: f.mensaje, guardar_correo: !!f.guardar, reenviar });
+        let x;
+        try { x = await enviar(!!r.enviado_en); }
+        catch(e1){ if (/Confirma si igual/.test(e1.message) && confirm(e1.message)) x = await enviar(true); else throw e1; }
+        toast('Informe enviado a '+x.para+' ✓'+(x.aviso?' · '+x.aviso:''), !!x.aviso); cerrarModal(); cargarLiquidaciones(true);
       } catch(e){ mostrarErr('repErr', e.message); b.disabled = false; b.textContent = r.enviado_en ? 'Reenviar' : 'Enviar'; }
     } }]);
   m.querySelector('.caja').style.maxWidth = '760px';
