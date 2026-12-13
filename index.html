@@ -70,6 +70,10 @@ main{padding:24px 28px 60px;max-width:1120px}
 .verde{color:var(--sage)}.terra{color:var(--terra)}
 .vence{display:flex;justify-content:space-between;align-items:center;padding:9px 0;border-bottom:1px solid var(--line);font-size:.86rem;gap:8px}
 .vence:last-child{border-bottom:none}
+.vence.click{cursor:pointer}
+.fs-pago{display:flex;justify-content:space-between;align-items:flex-start;gap:10px;padding:4px 0}.fs-pago+.fs-pago{border-top:1px dashed var(--line)}
+.fs-acc{display:flex;gap:6px;align-items:center;flex-wrap:wrap;justify-content:flex-end}
+.fs-meses td{vertical-align:top}
 .dias{font-family:'Inter',sans-serif;font-size:.68rem;padding:2px 8px;border-radius:4px;background:var(--gold-l);color:#7d5f43;white-space:nowrap}
 .dias.hoy{background:var(--red-l);color:var(--red)}
 .pestanas{display:flex;gap:4px;border-bottom:1px solid var(--line);margin-bottom:18px}
@@ -779,7 +783,8 @@ function pintarPanel(r){
     negs.map(n => { const x=r.porNegocio[n]; const neto=x.entradas-x.salidas; return '<tr><td>'+esc(n)+'</td><td class="num-r verde">'+cop(x.entradas)+'</td><td class="num-r terra">'+cop(x.salidas)+'</td><td class="num-r '+(neto<0?'terra':'')+'">'+cop(neto)+'</td></tr>'; }).join('') + '</table>' +
     (r.admin ? '<div class="eti link" style="margin-top:10px;cursor:pointer" onclick="ir(\'caja\')">Saldos de cuentas y Caja libre: ver módulo Caja y tarjetas →</div>' : '')
     : '<div class="vacio">Aún no hay movimientos este mes</div>';
-  $('pServ').innerHTML = r.servicios.length ? r.servicios.map(s => '<div class="vence"><div><b>'+esc(s.servicio)+'</b><div class="eti" style="margin-top:2px">'+esc(s.propiedad)+' · día '+s.dia+(s.valor?' · '+cop(s.valor):'')+'</div></div><span class="dias'+(s.faltan===0?' hoy':'')+'">'+(s.faltan===0?'Hoy':s.faltan===1?'Mañana':'En '+s.faltan+' días')+'</span></div>').join('') : '<div class="vacio">Nada vence esta semana</div>';
+  $('pServ').innerHTML = r.servicios.length ? r.servicios.map(s => '<div class="vence'+(r.admin&&s.id?' click" data-sv="'+esc(s.id):'')+'"><div><b>'+esc(nomServ(s))+'</b><div class="eti" style="margin-top:2px">'+esc(s.propiedad)+' · día '+s.dia+(s.valor?' · '+cop(s.valor):'')+'</div></div>'+(s.pagado?'<span class="chip v" title="Pago registrado para este vencimiento">Pagado'+esc(s.pagado_el?' el '+Number(s.pagado_el.slice(8,10))+' '+MESL[Number(s.pagado_el.slice(5,7))-1].slice(0,3):'')+' ✓</span>':'<span class="dias'+(s.faltan===0?' hoy':'')+'">'+(s.faltan===0?'Hoy':s.faltan===1?'Mañana':'En '+s.faltan+' días')+'</span>')+'</div>').join('') : '<div class="vacio">Nada vence esta semana</div>';
+  $('pServ').querySelectorAll('[data-sv]').forEach(x => x.onclick = () => fichaServicio(x.dataset.sv));
   $('pUlt').innerHTML = r.ultimos.length ? r.ultimos.map(m => tarjetaMov(m)).join('') : '<div class="vacio">Sin movimientos</div>';
 }
 
@@ -1033,7 +1038,7 @@ function pintarLista(){
 $('lPeriodo').addEventListener('change', cargarLista); $('lQuien').addEventListener('change', pintarLista);
 
 /* Soportes de un movimiento: verlos y adjuntar más (no cambia el estado ni los valores del movimiento) */
-function soportesMov(m){
+function soportesMov(m, alTerminar){
   if (!m) return;
   const evs = m.evidencias || [], puede = m.estado !== 'Anulado';
   const cuerpo = tarjetaMov(m, {}) +
@@ -1045,9 +1050,11 @@ function soportesMov(m){
       '<button type="button" class="btn sec chico" id="sopElegir">＋ Elegir archivos</button>'+
       '<select id="sopEti" style="max-width:150px">'+ETIQUETAS.map(t=>'<option'+(t==='Otro'?' selected':'')+'>'+t+'</option>').join('')+'</select>'+
       '<span class="eti" id="sopProg"></span></div><div id="sopLista" class="eti" style="margin-top:6px"></div>' : '');
-  const md = modal('Soportes del movimiento', cuerpo, puede ? [{ t:'Adjuntar', fn: b => subirSoportes(b, md, m) }, { t:'Cerrar', sec:true, fn: cerrarModal }] : [{ t:'Cerrar', sec:true, fn: cerrarModal }]);
+  const salir = () => { cerrarModal(); if (alTerminar) alTerminar(); };   // desde la ficha de un servicio, cerrar vuelve a la ficha
+  const md = modal('Soportes del movimiento', cuerpo, puede ? [{ t:'Adjuntar', fn: b => subirSoportes(b, md, m) }, { t:'Cerrar', sec:true, fn: salir }] : [{ t:'Cerrar', sec:true, fn: salir }]);
+  if (alTerminar) md.querySelector('.cerrar').onclick = salir;
   md.querySelector('.caja').classList.add('ancha');
-  md._archivos = [];
+  md._archivos = []; md._alTerminar = alTerminar;
   if (puede) {
     md.querySelector('#sopElegir').onclick = () => md.querySelector('#sopArch').click();
     md.querySelector('#sopArch').onchange = e => {
@@ -1077,7 +1084,7 @@ async function subirSoportes(b, md, m){
     prog.textContent = 'Guardando…';
     const r = await api('agregarEvidencias', { movimiento_id:m.id, evidencias });
     toast(r.agregadas === 1 ? 'Soporte adjuntado ✓' : r.agregadas+' soportes adjuntados ✓');
-    cerrarModal(); lsDel(LS.bandeja); cargarLista();
+    cerrarModal(); lsDel(LS.bandeja); if (md._alTerminar) md._alTerminar(); else cargarLista();
   } catch(e){ toast(e.message, true); b.disabled = false; prog.textContent = ''; }
 }
 
@@ -1389,12 +1396,12 @@ const ETQ = {
   modalidades:'Disponible para', fecha_inicio:'Fecha de inicio', notas:'Notas', aplica_a:'Aplica a', ref_id:'Propiedad o cliente',
   modalidad:'Modalidad del contrato', comision_pct:'Comisión BLÜM (%)', base_comision:'Base de comisión', costo_financiero_pct:'Costo financiero (%)',
   modelo_aseo:'Modelo de aseo', iva_comision_asume:'IVA de la comisión lo asume', gmf_asume:'4x1000 lo asume', retainer_mensual:'Retainer mensual',
-  vigente_desde:'Vigente desde', vigente_hasta:'Vigente hasta', propiedad_id:'Propiedad', servicio:'Servicio', tipo_ref:'Tipo de referencia',
+  vigente_desde:'Vigente desde', vigente_hasta:'Vigente hasta', propiedad_id:'Propiedad', servicio:'Servicio (categoría del gasto)', proveedor:'Proveedor', tipo_ref:'Tipo de referencia',
   referencia:'Referencia de pago', dia_limite:'Día límite de pago', valor_ref:'Valor de referencia', negocio:'Negocio',
   esquema:'Esquema', canon_mensual:'Canon mensual', canon_desde:'Primer mes de canon', retencion_pct:'Retención en la fuente (%)',
   dia_pago:'Día límite de pago del canon', cuenta_pago:'Cuenta para el pago', envio_propietario:'Qué recibe el propietario', prorroga_meses:'Prórroga automática (meses)', no_renovar:'No renovar'
 };
-const AYUDA = { modelo_aseo:'A: ingreso y gasto de aseo son de BLÜM · B: el ingreso cubre el gasto, la diferencia es de BLÜM', vigente_hasta:'Déjalo vacío si sigue vigente',
+const AYUDA = { servicio:'Es la misma categoría con que se registra el pago: así cada mes se encuentra su soporte', proveedor:'Empresa o a quién se le paga (ej. Air-e, Triple A, Claro, conjunto)', modelo_aseo:'A: ingreso y gasto de aseo son de BLÜM · B: el ingreso cubre el gasto, la diferencia es de BLÜM', vigente_hasta:'Déjalo vacío si sigue vigente',
   esquema:'Canon fijo: BLÜM arrienda el inmueble, las reservas son de BLÜM y al propietario se le paga el canon', canon_desde:'Mes del primer canon (ej. 2026-12)',
   retencion_pct:'3,5 % en arriendo de inmuebles; 0 si no aplica', envio_propietario:'Solo soporte: sin informe mensual ni detalle de reservas', prorroga_meses:'Con prórroga el arriendo sigue después de "vigente hasta" hasta que marques "No renovar"', no_renovar:'Sí: termina en "vigente hasta"' };
 
@@ -1465,11 +1472,11 @@ function abrirFichaPropiedad(id){
     '<div class="seccion"><h3>Contratos <button class="btn sec chico" data-nuevo="contrato">＋ Nuevo</button></h3>'+
       (contratos.length ? '<table class="tabla">'+contratos.map(c => '<tr class="click" data-c="'+esc(c.id)+'"><td>'+esc(c.modalidad||'—')+'<div class="eti">'+esc(c.vigente_desde||'')+' → '+esc(c.vigente_hasta||'hoy')+'</div></td><td class="num-r">'+(c.esquema==='Canon fijo'?'Canon '+cop(c.canon_mensual):pct(c.comision_pct))+'</td><td>'+esc(c.esquema==='Canon fijo'?'Arriendo':c.base_comision||'')+'</td><td>'+(c.vigente?'<span class="chip v">Vigente</span>':'<span class="chip">Cerrado</span>')+'</td></tr>').join('')+'</table>' : '<div class="vacio">Sin contratos</div>')+'</div>'+
     '<div class="seccion"><h3>Servicios <button class="btn sec chico" data-nuevo="servicio">＋ Agregar</button></h3>'+
-      (servicios.length ? '<table class="tabla">'+servicios.map(s => '<tr class="click" data-s="'+esc(s.id)+'"><td>'+esc(s.servicio)+'<div class="eti">'+esc(s.tipo_ref||'')+' '+esc(s.referencia||'')+'</div></td><td>Día '+esc(s.dia_limite||'—')+'</td><td class="num-r">'+(s.valor_ref?cop(s.valor_ref):'')+'</td><td>'+(s.activo==='No'?'<span class="chip">Inactivo</span>':'')+'</td></tr>').join('')+'</table>' : '<div class="vacio">Sin servicios a cargo de BLÜM</div>')+'</div>'+
+      (servicios.length ? '<table class="tabla">'+servicios.map(s => '<tr class="click" data-s="'+esc(s.id)+'"><td>'+esc(nomServ(s))+'<div class="eti">'+esc(s.tipo_ref||'')+' '+esc(s.referencia||'')+'</div></td><td>Día '+esc(s.dia_limite||'—')+'</td><td class="num-r">'+(s.valor_ref?cop(s.valor_ref):'')+'</td><td>'+(s.activo==='No'?'<span class="chip">Inactivo</span>':'')+'</td></tr>').join('')+'</table>' : '<div class="vacio">Sin servicios a cargo de BLÜM</div>')+'</div>'+
     '<div class="seccion"><h3>Anuncios de Airbnb'+(esAdmin()?' <button class="btn sec chico" data-nuevo="anuncio">＋ Agregar</button>':'')+'</h3>'+(anuncios.length ? anuncios.map(a => '<div class="dato"><span>'+esc(a.titulo||'Anuncio')+'</span><span><a href="https://www.airbnb.com/rooms/'+esc(a.anuncio_id)+'" target="_blank" rel="noopener">'+esc(a.anuncio_id)+'</a></span></div>').join('') : '<div class="sub">Sin anuncios. Agrega el enlace del anuncio de Airbnb para que sus reservas y pagos se registren solos.</div>')+'</div>';
   const m = modal(p.nombre, html, [{ t:'Editar propiedad', fn:() => abrirEditor('Propiedades', p) }]);
   m.querySelectorAll('[data-c]').forEach(r => r.onclick = () => abrirEditor('Contratos', dir.contratos.find(c => c.id===r.dataset.c)));
-  m.querySelectorAll('[data-s]').forEach(r => r.onclick = () => abrirEditor('Servicios', dir.servicios.find(s => s.id===r.dataset.s)));
+  m.querySelectorAll('[data-s]').forEach(r => r.onclick = () => fichaServicio(r.dataset.s));
   m.querySelector('[data-nuevo="contrato"]').onclick = () => abrirEditor('Contratos', null, { aplica_a:'Propiedad', ref_id:id, modalidad: String(p.modalidades||'').split('+')[0].trim(), iva_comision_asume:'BLÜM', gmf_asume:'BLÜM', base_comision:'Neto de plataforma', vigente_desde: hoy() });
   m.querySelector('[data-nuevo="servicio"]').onclick = () => abrirEditor('Servicios', null, { propiedad_id:id, activo:'Sí' });
   if (m.querySelector('[data-nuevo="anuncio"]')) m.querySelector('[data-nuevo="anuncio"]').onclick = () => agregarAnuncioUI(p);
@@ -1500,15 +1507,66 @@ $('fcEstado').addEventListener('change', pintarContratos); $('fcTipo').addEventL
 $('bNuevoContrato').onclick = () => abrirEditor('Contratos', null, { aplica_a:'Propiedad', iva_comision_asume:'BLÜM', gmf_asume:'BLÜM', base_comision:'Neto de plataforma', vigente_desde: hoy() });
 
 /* Servicios */
+const SERV_CORTO = { 'Servicio de energía eléctrica':'Energía', 'Servicio de acueducto y alcantarillado':'Acueducto y alcantarillado', 'Servicio de gas natural':'Gas natural', 'Servicio de internet':'Internet', 'Cuota de administración':'Administración' };
+const nomServ = s => (SERV_CORTO[s.servicio] || s.servicio || 'Servicio') + (s.proveedor ? ' · '+s.proveedor : '');
+/* Ficha del servicio: datos + pagos mes a mes con sus soportes (busca el Egreso de su categoría, propiedad y mes) */
+async function fichaServicio(id){
+  const md = modal('Servicio', '<div id="fsCuerpo">'+esqueleto(4)+'</div>', [{ t:'Cerrar', sec:true, fn: cerrarModal }]);
+  md.querySelector('.caja').classList.add('ancha');
+  let r;
+  try { r = await api('historialServicio', { id, meses:12 }); } catch(e){ if (document.body.contains(md)) md.querySelector('#fsCuerpo').innerHTML = '<div class="vacio">'+esc(e.message)+'</div>'; return; }
+  if (!document.body.contains(md)) return;
+  const sv = r.servicio, actual = hoy().slice(0,7), diaHoy = Number(hoy().slice(8,10));
+  md.querySelector('.cab h2').textContent = nomServ(sv) + ' · ' + sv.propiedad;
+  const filas = r.meses.map(mm => {
+    let estado;
+    if (mm.pagos.length) estado = mm.pagos.map(m => {
+      const n = Array.isArray(m.evidencias) ? m.evidencias.length : 0;
+      return '<div class="fs-pago"><div><b>'+cop(m.valor)+'</b> <span class="eti">'+esc(m.fecha)+' · '+esc(m.cuenta||'')+(m.cargo_de?' · a cargo de '+esc(m.cargo_de):'')+'</span>'+
+        (m.detalle?'<div class="eti">'+esc(m.detalle)+'</div>':'')+'</div><div class="fs-acc">'+
+        (m.estado==='Verificado'?'<span class="chip v">Verificado</span>':'<span class="chip a">'+esc(m.estado)+'</span>')+
+        (n ? '<button class="btn chico" data-ver="'+esc(m.id)+'">📎 Ver soporte'+(n>1?' ('+n+')':'')+'</button>' : '<button class="btn sec chico" data-adj="'+esc(m.id)+'">＋ Adjuntar soporte</button>')+'</div></div>';
+    }).join('');
+    else if (mm.periodo===actual && sv.dia_limite && diaHoy<=sv.dia_limite) estado = '<span class="chip">Pendiente · vence el día '+sv.dia_limite+'</span>';
+    else estado = '<span class="chip x">Sin pago registrado</span>';
+    return '<tr><td style="width:130px"><b>'+esc(mesTxt(mm.periodo))+'</b></td><td>'+estado+'</td></tr>';
+  }).join('');
+  const todos = [].concat(...r.meses.map(mm => mm.pagos));
+  md.querySelector('#fsCuerpo').innerHTML =
+    (r.categoria_valida ? '' : '<div style="margin-bottom:10px;padding:10px 12px;border-radius:8px;background:var(--red-l);color:var(--red);font-size:.85rem">El nombre de este servicio no es una categoría de gasto: edítalo y elige la categoría para que se encuentren sus pagos.</div>')+
+    '<div class="dos">'+dato('Categoría', esc(sv.servicio))+dato('Proveedor', esc(sv.proveedor||'—'))+dato('Referencia', esc((sv.tipo_ref?sv.tipo_ref+' ':'')+(sv.referencia||'—')))+
+      dato('Día límite', sv.dia_limite?'Día '+sv.dia_limite:'—')+dato('Valor de referencia', sv.valor_ref?cop(sv.valor_ref):'—')+dato('Estado', sv.activo?'Activo':'Inactivo')+'</div>'+
+    '<div class="seccion"><h3>Pagos por mes <span class="eti">mes en que se pagó · últimos 12 meses</span></h3><table class="tabla fs-meses">'+filas+'</table></div>'+
+    '<div id="fsVisor"></div>';
+  // botón Editar
+  const pie = md.querySelector('.pie'), ed = document.createElement('button'); ed.className='btn chico'; ed.textContent='Editar servicio';
+  // Se edita con los datos que acaba de traer el servidor (no con la caché del Directorio)
+  ed.onclick = async () => {
+    try { if (!dir || !dir.espec) await cargarDirectorio(true); } catch(e){ return toast(e.message, true); }
+    abrirEditor('Servicios', { id:sv.id, propiedad_id:sv.propiedad_id, servicio:sv.servicio, proveedor:sv.proveedor, tipo_ref:sv.tipo_ref, referencia:sv.referencia, dia_limite:sv.dia_limite||'', valor_ref:sv.valor_ref||'', activo: sv.activo?'Sí':'No' });
+  };
+  pie.insertBefore(ed, pie.firstChild);
+  md.querySelectorAll('[data-ver]').forEach(b => b.onclick = () => {
+    const m = todos.find(x => x.id===b.dataset.ver), visor = md.querySelector('#fsVisor');
+    md.querySelectorAll('[data-ver]').forEach(x => x.classList.toggle('sec', x!==b));
+    visor.innerHTML = '<div class="seccion"><h3>Soporte · '+esc(mesTxt(m.periodo))+' · '+cop(m.valor)+'</h3>'+
+      '<div class="ev-tabs">'+m.evidencias.map((e,i) => '<button type="button" data-ev="'+i+'" title="'+esc(e.nombre)+'">'+esc((e.etiqueta && e.etiqueta!=='Otro' ? e.etiqueta+' · ' : '')+e.nombre)+'</button>').join('')+'</div>'+
+      '<div class="ev-vista" id="evVista"><div class="msg">Cargando…</div></div><div class="ev-abrir" id="evAbrir"></div></div>';
+    visor.querySelectorAll('[data-ev]').forEach(x => x.onclick = () => mostrarEv(md, m, Number(x.dataset.ev)));
+    mostrarEv(md, m, 0);
+    visor.scrollIntoView({ behavior:'smooth', block:'start' });
+  });
+  md.querySelectorAll('[data-adj]').forEach(b => b.onclick = () => soportesMov(todos.find(x => x.id===b.dataset.adj), () => fichaServicio(id)));
+}
 function pintarServicios(){
   const sel = $('fsProp'), act = sel.value;
   const conServ = dir.propiedades.filter(p => p.activa!=='No');
   opciones(sel, [{v:'',t:'Todas las propiedades'}].concat(conServ.map(p => ({ v:p.id, t:p.nombre }))), act);
   const grupos = conServ.filter(p => !sel.value || p.id===sel.value).map(p => ({ p, s: dir.servicios.filter(x => x.propiedad_id===p.id) })).filter(g => g.s.length || sel.value);
   $('tServ').innerHTML = grupos.length ? grupos.map(g => '<div class="grupo">'+esc(g.p.nombre)+'</div>'+(g.s.length ? '<table class="tabla"><tr><th>Servicio</th><th>Referencia</th><th>Día límite</th><th class="num-r">Valor ref.</th><th>Estado</th></tr>'+
-    g.s.map(s => '<tr class="click" data-id="'+esc(s.id)+'"><td><b>'+esc(s.servicio)+'</b></td><td>'+esc(s.tipo_ref||'')+' '+esc(s.referencia||'')+'</td><td>'+(s.dia_limite?'Día '+esc(s.dia_limite):'<span class="terra">Falta</span>')+'</td><td class="num-r">'+(s.valor_ref?cop(s.valor_ref):'—')+'</td><td>'+(s.activo==='No'?'<span class="chip">Inactivo</span>':'<span class="chip v">Activo</span>')+'</td></tr>').join('')+'</table>' : '<div class="sub">Sin servicios a cargo de BLÜM</div>')).join('')
+    g.s.map(s => '<tr class="click" data-id="'+esc(s.id)+'"><td><b>'+esc(SERV_CORTO[s.servicio]||s.servicio)+'</b>'+(s.proveedor?'<div class="eti">'+esc(s.proveedor)+'</div>':'')+(SERV_CORTO[s.servicio]?'':'<div class="eti terra">Sin categoría: edítalo</div>')+'</td><td>'+esc(s.tipo_ref||'')+' '+esc(s.referencia||'')+'</td><td>'+(s.dia_limite?'Día '+esc(s.dia_limite):'<span class="terra">Falta</span>')+'</td><td class="num-r">'+(s.valor_ref?cop(s.valor_ref):'—')+'</td><td>'+(s.activo==='No'?'<span class="chip">Inactivo</span>':'<span class="chip v">Activo</span>')+'</td></tr>').join('')+'</table>' : '<div class="sub">Sin servicios a cargo de BLÜM</div>')).join('')
     : '<div class="vacio">Ninguna propiedad tiene servicios cargados</div>';
-  $('tServ').querySelectorAll('tr[data-id]').forEach(r => r.onclick = () => abrirEditor('Servicios', dir.servicios.find(s => s.id===r.dataset.id)));
+  $('tServ').querySelectorAll('tr[data-id]').forEach(r => r.onclick = () => fichaServicio(r.dataset.id));
 }
 $('fsProp').addEventListener('change', pintarServicios);
 $('bNuevoServ').onclick = () => abrirEditor('Servicios', null, { propiedad_id: $('fsProp').value, activo:'Sí' });
@@ -1609,7 +1667,7 @@ $('bNuevaProp').onclick = () => {
     '<div><label>IVA de la comisión</label>'+sel('ivaAsume',['BLÜM','Propietario'],'BLÜM')+'</div>'+
     '<div><label>4x1000</label>'+sel('gmfAsume',['BLÜM','Propietario'],'BLÜM')+'</div></div>'+
     '<label>Anuncios de Airbnb <span class="h">ids o links, opcional</span></label><input name="anuncios">'+
-    '<label>Servicios <span class="h">una línea por servicio: servicio ; tipo de referencia ; referencia ; día límite</span></label><textarea name="servicios"></textarea>'+
+    '<label>Servicios <span class="h">una línea por servicio: energía, acueducto, gas, internet o administración (+ proveedor) ; tipo de referencia ; referencia ; día límite</span></label><textarea name="servicios"></textarea>'+
     '<label>Notas</label><input name="notas"></form><div id="npErr" class="msg-err oculto"></div>';
   let modo = 'existente';
   const m = modal('Nueva propiedad', cuerpo, [
