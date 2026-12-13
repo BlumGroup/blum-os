@@ -96,6 +96,10 @@ textarea{min-height:70px;resize:vertical}
 .bloque{margin-bottom:12px}
 .drop{border:1.5px dashed var(--line);border-radius:10px;padding:14px;text-align:center;color:var(--muted);cursor:pointer;background:#fff}
 .drop.req{border-color:var(--terra);color:var(--terra)}
+.ia-card{border:1.5px solid var(--sage-l)}.ia-cab{display:flex;justify-content:space-between;align-items:center;gap:12px}
+.ia-msg{margin-top:10px;padding:10px 12px;border-radius:8px;font-size:.85rem;background:var(--cream);line-height:1.5}.ia-msg.ok{background:var(--sage-l)}.ia-msg.err{background:var(--red-l);color:var(--red)}
+.ia-msg ul{margin:6px 0 0 18px;padding:0}.ia-msg li{margin:2px 0}
+.ia{outline:2px solid var(--sage);outline-offset:1px;background:#f3f8f1 !important}
 .archivos{display:flex;flex-direction:column;gap:8px;margin-top:10px}
 .arch{display:flex;align-items:center;gap:10px;background:var(--cream);border-radius:8px;padding:8px}
 .arch img,.arch .ico{width:44px;height:44px;border-radius:6px;object-fit:cover;background:var(--cream2);display:flex;align-items:center;justify-content:center;font-size:.62rem;flex-shrink:0}
@@ -347,6 +351,12 @@ textarea{min-height:70px;resize:vertical}
             <button class="btn sec chico" id="bCancelarEd" type="button">Cancelar</button>
           </div>
           <form id="fMov" novalidate>
+            <div class="card bloque ia-card" id="wLeer">
+              <div class="ia-cab"><div><b>📷 Registrar desde el soporte</b><div class="eti" style="margin-top:3px">Adjunta la foto o el PDF del pago: el sistema llena los campos y tú revisas antes de guardar.</div></div>
+              <button type="button" class="btn chico" id="bLeer">Elegir soporte</button></div>
+              <input id="mLeer" type="file" accept="image/*,application/pdf" class="oculto">
+              <div id="iaRes"></div>
+            </div>
             <div class="card bloque">
               <label style="margin-top:0">Negocio</label>
               <div class="seg" id="sNegocio"></div>
@@ -898,6 +908,55 @@ function comprimir(file){
 }
 function aBase64(file){ return new Promise((ok,fail) => { const r=new FileReader(); r.onload=()=>ok(String(r.result).split(',')[1]); r.onerror=fail; r.readAsDataURL(file); }); }
 
+/* Lector de soportes: adjuntar el soporte primero → la IA propone los campos → quien registra revisa y guarda */
+$('bLeer').onclick = () => $('mLeer').click();
+$('mLeer').addEventListener('change', e => { const f = (e.target.files||[])[0]; e.target.value=''; if (f) leerSoporteUI(f); });
+const IA_MIME = /^(image\/(jpeg|png|gif|webp)|application\/pdf)$/;
+function quitarMarcasIA(){ document.querySelectorAll('#fMov .ia').forEach(x => x.classList.remove('ia')); }
+async function leerSoporteUI(file){
+  if (estado.archivos.length >= MAX_ARCH) return toast('Máximo '+MAX_ARCH+' archivos', true);
+  const res = $('iaRes'), b = $('bLeer');
+  // El soporte queda adjunto como evidencia aunque la lectura falle (no hay que volver a elegirlo)
+  estado.archivos.push({ file, etiqueta:'Factura', url: file.type.indexOf('image/')===0 ? URL.createObjectURL(file) : '' });
+  pintarArchivos(); actualizarFormulario();
+  b.disabled = true; res.innerHTML = '<div class="ia-msg">Leyendo el soporte… (unos segundos)</div>';
+  const tok = estado.iaTok = nuevoId();   // si el formulario se limpia o entra en corrección mientras lee, la respuesta se descarta
+  const vigente = () => estado.iaTok === tok && !estado.edicion;
+  try {
+    const f = await comprimir(file);
+    if (!IA_MIME.test(f.type)) throw new Error('El lector solo lee fotos JPG/PNG o PDF (este archivo es '+(f.type||'desconocido')+'). Toma un pantallazo del soporte');
+    const r = await api('leerSoporte', { mime:f.type, base64: await aBase64(f), nombre:f.name });
+    if (vigente()) aplicarLectura(r);
+  } catch(err){ if (vigente()) res.innerHTML = '<div class="ia-msg err">'+esc(err.message)+'<br>El soporte quedó adjunto: llena los campos a mano.</div>'; }
+  finally { b.disabled = false; }
+}
+function aplicarLectura(r){
+  const c = r.campos || {}, marcar = [];
+  const hay = (sel, v) => Array.from(sel.options).some(o => o.value===v);
+  quitarMarcasIA();
+  if (c.negocio && cat.negocios.indexOf(c.negocio) >= 0 && c.negocio !== estado.negocio) { estado.negocio = c.negocio; estado.cargo=''; estado.canal=''; pintarCatalogo(); marcar.push($('sNegocio')); }
+  if (hay($('mTipo'), c.tipo || 'Egreso')) { $('mTipo').value = c.tipo || 'Egreso'; actualizarFormulario(); }
+  if (c.fecha) { $('mFecha').value = c.fecha; marcar.push($('mFecha')); }
+  if (c.categoria && hay($('mCategoria'), c.categoria)) { $('mCategoria').value = c.categoria; estado.cargo=''; actualizarFormulario(); marcar.push($('mCategoria')); }
+  if (c.asociado_a && hay($('mAsociado'), c.asociado_a)) { $('mAsociado').value = c.asociado_a; estado.canal=''; actualizarFormulario(); marcar.push($('mAsociado')); }
+  if (c.cargo_de && !$('wCargo').classList.contains('oculto')) { estado.cargo = c.cargo_de; actualizarFormulario(); marcar.push($('sCargo')); }
+  if (c.cuenta && hay($('mCuenta'), c.cuenta)) { $('mCuenta').value = c.cuenta; $('mCuenta').dataset.tocada='1'; marcar.push($('mCuenta')); }
+  if (c.valor > 0) { $('mValor').value = cop(c.valor); marcar.push($('mValor')); }
+  if (c.detalle && !$('mDetalle').value.trim()) { $('mDetalle').value = c.detalle; marcar.push($('mDetalle')); }
+  marcar.forEach(x => x.classList.add('ia'));
+  const l = r.leido || {}, conf = { alta:'alta', media:'media', baja:'baja' }[r.confianza] || 'media';
+  const avisos = (r.avisos||[]);
+  $('iaRes').innerHTML = '<div class="ia-msg '+(conf==='baja'?'':'ok')+'">Leído con confianza <b>'+conf+'</b>. Los campos marcados en verde los llenó el lector: revísalos y guarda.'+
+    (c.servicio ? '<br>Servicio: <b>'+esc(c.servicio)+'</b>' : '')+
+    ((l.beneficiario||l.referencia) ? '<br><span class="eti">'+esc([l.beneficiario, l.referencia ? 'ref. '+l.referencia : '', l.banco].filter(Boolean).join(' · '))+'</span>' : '')+
+    (avisos.length ? '<ul>'+avisos.map(a => '<li>'+esc(a)+'</li>').join('')+'</ul>' : '')+'</div>';
+}
+// Lo que el usuario toca deja de estar marcado como "llenado por el lector"
+['mFecha','mCategoria','mAsociado','mCuenta','mValor','mDetalle'].forEach(id => $(id).addEventListener('input', () => $(id).classList.remove('ia')));
+['mFecha','mCategoria','mAsociado','mCuenta'].forEach(id => $(id).addEventListener('change', () => $(id).classList.remove('ia')));
+$('sCargo').addEventListener('click', () => $('sCargo').classList.remove('ia'));
+$('sNegocio').addEventListener('click', () => $('sNegocio').classList.remove('ia'));
+
 function datosMovimiento(){
   const asoc = $('mAsociado').value==='__otro' ? $('mAsociadoOtro').value.trim() : $('mAsociado').value;
   return {
@@ -945,11 +1004,11 @@ $('fMov').addEventListener('submit', async ev => {
 function limpiarMovimiento(){
   $('mValor').value=''; $('mDetalle').value=''; $('mTrabajo').value=''; $('mAsociadoOtro').value='';
   estado.archivos=[]; estado.cargo=''; estado.canal=''; estado.idem=nuevoId(); delete $('mCuenta').dataset.tocada;
-  pintarArchivos(); actualizarFormulario();
+  pintarArchivos(); actualizarFormulario(); quitarMarcasIA(); $('iaRes').innerHTML=''; estado.iaTok=null;
 }
 function entrarEdicion(m){
   estado.edicion=m.id; estado.negocio = cat.negocios.indexOf(m.negocio)>=0 ? m.negocio : cat.negocios[0]; estado.cargo=m.cargo_de||'';
-  $('edId').textContent=m.id; $('avisoEdicion').classList.remove('oculto'); $('bGuardar').textContent='Enviar corrección';
+  $('edId').textContent=m.id; $('avisoEdicion').classList.remove('oculto'); $('bGuardar').textContent='Enviar corrección'; $('wLeer').classList.add('oculto'); quitarMarcasIA(); $('iaRes').innerHTML=''; estado.iaTok=null;
   ir('movimientos','nuevo'); pintarCatalogo();
   $('mTipo').value=m.tipo; actualizarFormulario();
   $('mCategoria').value=m.categoria; $('mFecha').value=m.fecha; actualizarFormulario();
@@ -958,7 +1017,7 @@ function entrarEdicion(m){
   $('mValor').value=cop(m.valor); $('mCuenta').value=m.cuenta; $('mCuenta').dataset.tocada='1';
   $('mDetalle').value=m.detalle||''; $('mTrabajo').value=m.trabajo||''; actualizarFormulario();
 }
-function salirEdicion(){ estado.edicion=null; $('avisoEdicion').classList.add('oculto'); $('bGuardar').textContent='Guardar movimiento'; }
+function salirEdicion(){ estado.edicion=null; $('avisoEdicion').classList.add('oculto'); $('bGuardar').textContent='Guardar movimiento'; $('wLeer').classList.remove('oculto'); }
 $('bCancelarEd').onclick = () => { salirEdicion(); limpiarMovimiento(); };
 
 /* ───── listas ───── */
