@@ -25,6 +25,8 @@ svg.ic{width:18px;height:18px;flex-shrink:0;stroke:currentColor;fill:none;stroke
 aside{position:fixed;inset:0 auto 0 0;width:var(--side);background:var(--ink);color:rgba(255,255,255,.78);display:flex;flex-direction:column;z-index:40;transition:transform .2s}
 .marca{padding:22px 22px 18px;font-family:'Inter',sans-serif;font-weight:600;font-size:1.6rem;color:#fff;letter-spacing:.01em}
 .marca em{color:var(--gold);font-style:normal;font-weight:500}
+.marca .lema{display:block;font-size:.68rem;font-weight:400;line-height:1.4;letter-spacing:0;color:rgba(255,255,255,.55);margin-top:6px}
+.lema-login{font-size:.82rem;line-height:1.45;color:var(--muted);margin:4px 0 18px}
 .marca small{display:block;font-family:'Inter',sans-serif;font-size:.6rem;letter-spacing:.16em;text-transform:uppercase;color:rgba(255,255,255,.4);margin-top:2px}
 .menu{flex:1;overflow-y:auto;padding:4px 10px 16px}
 .menu::-webkit-scrollbar{width:4px}.menu::-webkit-scrollbar-thumb{background:rgba(255,255,255,.15);border-radius:4px}
@@ -284,8 +286,8 @@ textarea{min-height:70px;resize:vertical}
 <!-- ───────── LOGIN ───────── -->
 <section id="vLogin" class="login oculto">
   <div class="caja">
-    <div class="eti">Sistema de gestión</div>
     <h1>BLÜM <em>OS</em></h1>
+    <div class="lema-login">Sistema de gestión de propiedades (PMS) con contabilidad de propietarios, sobre Google Workspace</div>
     <form id="fLogin" autocomplete="on">
       <label>Usuario</label>
       <input id="lUsuario" autocomplete="username" autocapitalize="none" placeholder="mauro o camilo" required>
@@ -300,7 +302,7 @@ textarea{min-height:70px;resize:vertical}
 <!-- ───────── APP ───────── -->
 <div id="vApp" class="oculto">
   <aside>
-    <div class="marca">BLÜM <em>OS</em><small>BLÜM Group</small></div>
+    <div class="marca">BLÜM <em>OS</em><span class="lema">Sistema de gestión de propiedades (PMS) con contabilidad de propietarios, sobre Google Workspace</span></div>
     <nav class="menu" id="menu"></nav>
     <div class="perfil">
       <div class="avatar" id="uAvatar"></div>
@@ -1568,7 +1570,9 @@ $('fcEstado').addEventListener('change', pintarContratos); $('fcTipo').addEventL
 $('bNuevoContrato').onclick = () => abrirEditor('Contratos', null, { aplica_a:'Propiedad', iva_comision_asume:'BLÜM', gmf_asume:'BLÜM', base_comision:'Neto de plataforma', vigente_desde: hoy() });
 
 /* Servicios */
-const SERV_CORTO = { 'Servicio de energía eléctrica':'Energía', 'Servicio de acueducto y alcantarillado':'Acueducto y alcantarillado', 'Servicio de gas natural':'Gas natural', 'Servicio de internet':'Internet', 'Cuota de administración':'Administración' };
+const SERV_CORTO = { 'Servicio de energía eléctrica':'Energía', 'Servicio de acueducto y alcantarillado':'Acueducto y alcantarillado', 'Servicio de gas natural':'Gas natural', 'Servicio de internet':'Internet', 'Cuota de administración':'Administración', 'Cuota de crédito del inmueble':'Crédito del inmueble' };
+// Una categoría vale como servicio si el servidor la ofrece en el Directorio (Categorías con es_servicio = Sí)
+const servValido = c => { const l = dir && dir.espec && dir.espec.Servicios && dir.espec.Servicios.campos && dir.espec.Servicios.campos.servicio; return Array.isArray(l) ? l.indexOf(c) >= 0 : !!SERV_CORTO[c]; };
 const nomServ = s => (SERV_CORTO[s.servicio] || s.servicio || 'Servicio') + (s.proveedor ? ' · '+s.proveedor : '');
 /* Ficha del servicio: datos + pagos mes a mes con sus soportes (busca el Egreso de su categoría, propiedad y mes) */
 async function fichaServicio(id){
@@ -1625,7 +1629,7 @@ function pintarServicios(){
   opciones(sel, [{v:'',t:'Todas las propiedades'}].concat(conServ.map(p => ({ v:p.id, t:p.nombre }))), act);
   const grupos = conServ.filter(p => !sel.value || p.id===sel.value).map(p => ({ p, s: dir.servicios.filter(x => x.propiedad_id===p.id) })).filter(g => g.s.length || sel.value);
   $('tServ').innerHTML = grupos.length ? grupos.map(g => '<div class="grupo">'+esc(g.p.nombre)+'</div>'+(g.s.length ? '<table class="tabla"><tr><th>Servicio</th><th>Referencia</th><th>Día límite</th><th class="num-r">Valor ref.</th><th>Estado</th></tr>'+
-    g.s.map(s => '<tr class="click" data-id="'+esc(s.id)+'"><td><b>'+esc(SERV_CORTO[s.servicio]||s.servicio)+'</b>'+(s.proveedor?'<div class="eti">'+esc(s.proveedor)+'</div>':'')+(SERV_CORTO[s.servicio]?'':'<div class="eti terra">Sin categoría: edítalo</div>')+'</td><td>'+esc(s.tipo_ref||'')+' '+esc(s.referencia||'')+'</td><td>'+(s.dia_limite?'Día '+esc(s.dia_limite):'<span class="terra">Falta</span>')+'</td><td class="num-r">'+(s.valor_ref?cop(s.valor_ref):'—')+'</td><td>'+(s.activo==='No'?'<span class="chip">Inactivo</span>':'<span class="chip v">Activo</span>')+'</td></tr>').join('')+'</table>' : '<div class="sub">Sin servicios a cargo de BLÜM</div>')).join('')
+    g.s.map(s => '<tr class="click" data-id="'+esc(s.id)+'"><td><b>'+esc(SERV_CORTO[s.servicio]||s.servicio)+'</b>'+(s.proveedor?'<div class="eti">'+esc(s.proveedor)+'</div>':'')+(servValido(s.servicio)?'':'<div class="eti terra">Sin categoría: edítalo</div>')+'</td><td>'+esc(s.tipo_ref||'')+' '+esc(s.referencia||'')+'</td><td>'+(s.dia_limite?'Día '+esc(s.dia_limite):'<span class="terra">Falta</span>')+'</td><td class="num-r">'+(s.valor_ref?cop(s.valor_ref):'—')+'</td><td>'+(s.activo==='No'?'<span class="chip">Inactivo</span>':'<span class="chip v">Activo</span>')+'</td></tr>').join('')+'</table>' : '<div class="sub">Sin servicios a cargo de BLÜM</div>')).join('')
     : '<div class="vacio">Ninguna propiedad tiene servicios cargados</div>';
   $('tServ').querySelectorAll('tr[data-id]').forEach(r => r.onclick = () => fichaServicio(r.dataset.id));
 }
