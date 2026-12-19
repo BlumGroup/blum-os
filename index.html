@@ -214,6 +214,10 @@ textarea{min-height:70px;resize:vertical}
 .pyg tr.res td{font-weight:700}
 .pyg tr.tot td{font-weight:700;background:var(--ink);color:#fff}.pyg tr.tot td:first-child{background:var(--ink)}
 .pyg td.l{padding-left:18px;color:var(--muted)}
+.sem{display:inline-flex;align-items:center;gap:6px;font-size:.72rem;padding:3px 9px;border-radius:20px;white-space:nowrap;font-weight:600}
+.sem::before{content:'';width:8px;height:8px;border-radius:50%;background:currentColor}
+.sem.pagado{background:#E3F1E3;color:#2E7D32}.sem.vencido{background:#FDE8E7;color:#B42318}.sem.revision{background:#FFF4CC;color:#8A6D00}.sem.ciclo{background:#E3EEFA;color:#1F5FA8}.sem.sin_dia,.sem.cargando{background:var(--cream2);color:var(--muted)}
+.sem-ley{display:flex;gap:8px;flex-wrap:wrap;margin:4px 0 12px}.sem-sub{font-size:.7rem;color:var(--muted);margin-top:3px}
 .chip-c{display:inline-block;font-size:.72rem;padding:2px 8px;border-radius:10px;background:var(--cream);white-space:nowrap}
 .chip-c.verde{background:var(--sage-l);color:var(--sage)}.chip-c.terra{background:var(--red-l);color:var(--red)}
 #rTabla{overflow-x:auto}
@@ -646,6 +650,7 @@ function pesosCampo(inp){ const n = leerPesos(inp.value); return n === null ? nu
 function esqueleto(n){ return Array.from({length:n}, () => '<div class="esq"></div>').join(''); }
 function esAdmin(){ return sesion && sesion.rol === 'Admin'; }
 
+const SOLO_LECTURA = { catalogo:1, panel:1, bandeja:1, directorio:1, estadoServicios:1, historialServicio:1, evidencia:1, liquidacion:1, liquidaciones:1, listarMovimientos:1, listarReservas:1, reserva:1, caja:1, pyg:1, anunciosPendientes:1, previewReporte:1, leerSoporte:1, login:1 };
 async function api(accion, datos){
   let r, j;
   try { r = await fetch(API_URL, { method:'POST', headers:{'Content-Type':'text/plain;charset=utf-8'}, body: JSON.stringify({ accion, token, datos }) }); }
@@ -654,6 +659,7 @@ async function api(accion, datos){
   catch(e){ throw new Error('Google no respondió bien (puede estar saturado). Espera un minuto e intenta de nuevo; no se duplica.'); }
   if (j.sesion === false) { cerrarSesion(); throw new Error(j.error || 'Sesión vencida'); }
   if (!j.ok) throw new Error(j.error || 'Error');
+  if (!SOLO_LECTURA[accion]) semServT = 0;   // algo cambió: el semáforo se recalcula al volver a Servicios
   return j;
 }
 
@@ -696,6 +702,7 @@ function ir(id, sub){
   const m = MODULOS.find(x => x.id === id) || MODULOS[0];
   if (!m.todos && !esAdmin()) return ir('panel');
   estado.modulo = m.id;
+  if (m.id==='servicios') semServT = 0;
   document.querySelectorAll('main > section').forEach(s => s.classList.add('oculto'));
   $(VISTA[m.id] || 'm-prox').classList.remove('oculto');
   $('tModulo').textContent = m.t;
@@ -1575,6 +1582,32 @@ const SERV_CORTO = { 'Servicio de energía eléctrica':'Energía', 'Servicio de 
 const servValido = c => { const l = dir && dir.espec && dir.espec.Servicios && dir.espec.Servicios.campos && dir.espec.Servicios.campos.servicio; return Array.isArray(l) ? l.indexOf(c) >= 0 : !!SERV_CORTO[c]; };
 const nomServ = s => (SERV_CORTO[s.servicio] || s.servicio || 'Servicio') + (s.proveedor ? ' · '+s.proveedor : '');
 /* Ficha del servicio: datos + pagos mes a mes con sus soportes (busca el Egreso de su categoría, propiedad y mes) */
+async function pintarSemFicha(md, id){
+  const box = md.querySelector('#fsSem'); if (!box || !esAdmin()) return;
+  if (!semServ) { box.innerHTML = '<h3>Estado de pago</h3>'+chipSem(null); await cargarSemaforo(true); if (!document.body.contains(md)) return; }
+  const e = semServ && semServ[id];
+  if (!e) { box.innerHTML = ''; return; }
+  if (e.estado==='sin_dia') { box.innerHTML = '<h3>Estado de pago</h3>'+chipSem(e); return; }
+  const filas = (e.pendientes||[]).map(p => '<tr><td style="width:150px"><b>Vence '+esc(fCorta(p.venc))+'</b></td><td>'+chipSem(Object.assign({}, e, p, { revision_nota: p.nota||'' }))+'</td><td class="num-r">'+
+    (p.estado==='revision' ? '<button class="btn sec chico" data-q="'+esc(p.venc)+'">Quitar revisión</button>' : '<button class="btn sec chico" data-m="'+esc(p.venc)+'">Marcar en revisión</button>')+'</td></tr>').join('');
+  box.innerHTML = '<h3>Estado de pago <span class="eti">'+(e.estado==='pagado' ? 'al día' : 'pendientes')+'</span></h3>'+
+    (e.estado==='pagado' ? '<div style="margin-bottom:8px">'+chipSem(e)+'</div>' : '')+
+    (filas ? '<table class="tabla">'+filas+'</table>' : '')+
+    '<div id="fsRevF" hidden style="margin-top:10px"><div class="eti" id="fsRevT"></div><textarea id="fsRevN" rows="2" maxlength="200" placeholder="¿Qué novedad hay? Ej.: cobro doble, queja con el proveedor, factura no llegó" style="width:100%"></textarea>'+
+    '<div style="margin-top:6px;display:flex;gap:8px"><button class="btn chico" id="fsRevG">Guardar</button><button class="btn sec chico" id="fsRevC">Cancelar</button></div>'+
+    '<div class="eti" style="margin-top:4px">Mientras esté en revisión queda en amarillo y no sale como vencido en el correo diario.</div></div>';
+  let venc = '';
+  const enviar = async (accion, v, nota, b) => {
+    b.disabled = true;
+    try { await api('revisionServicio', { id, venc:v, accion, nota }); toast(accion==='marcar'?'Marcado en revisión':'Revisión quitada'); await cargarSemaforo(true); if (document.body.contains(md)) pintarSemFicha(md, id); }
+    catch(err){ toast(err.message, true); b.disabled = false; }
+  };
+  box.querySelectorAll('[data-m]').forEach(b => b.onclick = () => { venc = b.dataset.m; box.querySelector('#fsRevT').textContent = 'Novedad del vencimiento del '+fCorta(venc); box.querySelector('#fsRevF').hidden = false; box.querySelector('#fsRevN').focus(); });
+  box.querySelectorAll('[data-q]').forEach(b => b.onclick = () => enviar('quitar', b.dataset.q, '', b));
+  box.querySelector('#fsRevC').onclick = () => { box.querySelector('#fsRevF').hidden = true; venc = ''; };
+  box.querySelector('#fsRevG').onclick = ev => { const n = box.querySelector('#fsRevN').value.trim(); if (n.length < 5) return toast('Escribe la novedad (mínimo 5 letras)', true); enviar('marcar', venc, n, ev.target); };
+}
+
 async function fichaServicio(id){
   const md = modal('Servicio', '<div id="fsCuerpo">'+esqueleto(4)+'</div>', [{ t:'Cerrar', sec:true, fn: cerrarModal }]);
   md.querySelector('.caja').classList.add('ancha');
@@ -1601,6 +1634,7 @@ async function fichaServicio(id){
     (r.categoria_valida ? '' : '<div style="margin-bottom:10px;padding:10px 12px;border-radius:8px;background:var(--red-l);color:var(--red);font-size:.85rem">El nombre de este servicio no es una categoría de gasto: edítalo y elige la categoría para que se encuentren sus pagos.</div>')+
     '<div class="dos">'+dato('Categoría', esc(sv.servicio))+dato('Proveedor', esc(sv.proveedor||'—'))+dato('Referencia', esc((sv.tipo_ref?sv.tipo_ref+' ':'')+(sv.referencia||'—')))+
       dato('Día límite', sv.dia_limite?'Día '+sv.dia_limite:'—')+dato('Valor de referencia', sv.valor_ref?cop(sv.valor_ref):'—')+dato('Estado', sv.activo?'Activo':'Inactivo')+'</div>'+
+    '<div class="seccion" id="fsSem"></div>'+
     '<div class="seccion"><h3>Pagos por mes <span class="eti">mes en que se pagó · últimos 12 meses</span></h3><table class="tabla fs-meses">'+filas+'</table></div>'+
     '<div id="fsVisor"></div>';
   // botón Editar
@@ -1611,6 +1645,7 @@ async function fichaServicio(id){
     abrirEditor('Servicios', { id:sv.id, propiedad_id:sv.propiedad_id, servicio:sv.servicio, proveedor:sv.proveedor, tipo_ref:sv.tipo_ref, referencia:sv.referencia, dia_limite:sv.dia_limite||'', valor_ref:sv.valor_ref||'', activo: sv.activo?'Sí':'No' });
   };
   pie.insertBefore(ed, pie.firstChild);
+  pintarSemFicha(md, sv.id);
   md.querySelectorAll('[data-ver]').forEach(b => b.onclick = () => {
     const m = todos.find(x => x.id===b.dataset.ver), visor = md.querySelector('#fsVisor');
     md.querySelectorAll('[data-ver]').forEach(x => x.classList.toggle('sec', x!==b));
@@ -1623,13 +1658,40 @@ async function fichaServicio(id){
   });
   md.querySelectorAll('[data-adj]').forEach(b => b.onclick = () => soportesMov(todos.find(x => x.id===b.dataset.adj), () => fichaServicio(id)));
 }
+/* Semáforo de pagos de servicios */
+let semServ = null, semServT = 0, semServProm = null;
+const SEM_TXT = { pagado:'Pagado', vencido:'Vencido', revision:'En revisión', ciclo:'En ciclo', sin_dia:'Sin día límite', cargando:'…' };
+function fCorta(iso){ if (!/^\d{4}-\d{2}-\d{2}/.test(iso||'')) return iso||''; const p = iso.split('-'); return Number(p[2])+' '+['ene','feb','mar','abr','may','jun','jul','ago','sep','oct','nov','dic'][Number(p[1])-1]; }
+function semDetalle(e){
+  if (!e) return '';
+  if (e.estado==='pagado') return 'Pagado el '+fCorta(e.pagado_el);
+  if (e.estado==='vencido') return (e.vencidos>1 ? e.vencidos+' meses sin pagar · desde el '+fCorta(e.venc) : 'Venció el '+fCorta(e.venc)+' · hace '+(-e.dias)+' día'+(e.dias===-1?'':'s'));
+  if (e.estado==='revision') return e.revision_nota || 'Novedad en revisión';
+  if (e.estado==='ciclo') return e.dias===0 ? 'Vence hoy' : 'Vence el '+fCorta(e.venc)+' · faltan '+e.dias+' día'+(e.dias===1?'':'s');
+  return 'Ponle día límite para seguirlo';
+}
+function chipSem(e){ const k = e ? e.estado : 'cargando'; return '<span class="sem '+k+'">'+SEM_TXT[k]+'</span>'+(e?'<div class="sem-sub">'+esc(semDetalle(e))+'</div>':''); }
+async function cargarSemaforo(forzar){
+  if (!esAdmin()) return;
+  if (semServProm) { await semServProm; if (!forzar) return; }
+  if (!forzar && semServ && Date.now()-semServT < 60000) return;
+  semServProm = (async () => {
+    try { const r = await api('estadoServicios', {}); const m = {}; r.servicios.forEach(e => m[e.id] = e); semServ = m; semServT = Date.now(); return true; }
+    catch(e){ semServ = semServ || {}; semServT = Date.now(); toast('Semáforo de servicios: '+e.message, true); return false; }
+  })();
+  const ok = await semServProm; semServProm = null;
+  if (ok && estado.modulo==='servicios' && document.body.contains($('tServ'))) pintarServicios();
+}
 function pintarServicios(){
+  cargarSemaforo();
   const sel = $('fsProp'), act = sel.value;
   const conServ = dir.propiedades.filter(p => p.activa!=='No');
   opciones(sel, [{v:'',t:'Todas las propiedades'}].concat(conServ.map(p => ({ v:p.id, t:p.nombre }))), act);
-  const grupos = conServ.filter(p => !sel.value || p.id===sel.value).map(p => ({ p, s: dir.servicios.filter(x => x.propiedad_id===p.id) })).filter(g => g.s.length || sel.value);
-  $('tServ').innerHTML = grupos.length ? grupos.map(g => '<div class="grupo">'+esc(g.p.nombre)+'</div>'+(g.s.length ? '<table class="tabla"><tr><th>Servicio</th><th>Referencia</th><th>Día límite</th><th class="num-r">Valor ref.</th><th>Estado</th></tr>'+
-    g.s.map(s => '<tr class="click" data-id="'+esc(s.id)+'"><td><b>'+esc(SERV_CORTO[s.servicio]||s.servicio)+'</b>'+(s.proveedor?'<div class="eti">'+esc(s.proveedor)+'</div>':'')+(servValido(s.servicio)?'':'<div class="eti terra">Sin categoría: edítalo</div>')+'</td><td>'+esc(s.tipo_ref||'')+' '+esc(s.referencia||'')+'</td><td>'+(s.dia_limite?'Día '+esc(s.dia_limite):'<span class="terra">Falta</span>')+'</td><td class="num-r">'+(s.valor_ref?cop(s.valor_ref):'—')+'</td><td>'+(s.activo==='No'?'<span class="chip">Inactivo</span>':'<span class="chip v">Activo</span>')+'</td></tr>').join('')+'</table>' : '<div class="sub">Sin servicios a cargo de BLÜM</div>')).join('')
+  const grupos = conServ.filter(p => !sel.value || p.id===sel.value).map(p => ({ p, s: dir.servicios.filter(x => x.propiedad_id===p.id && x.activo!=='No') })).filter(g => g.s.length || sel.value);
+  const cuenta = {}; if (semServ) grupos.forEach(g => g.s.forEach(s => { const e = semServ[s.id]; if (e) cuenta[e.estado] = (cuenta[e.estado]||0)+1; }));
+  const ley = '<div class="sem-ley">'+['vencido','revision','ciclo','pagado'].map(k => '<span class="sem '+k+'">'+SEM_TXT[k]+(semServ?' · '+(cuenta[k]||0):'')+'</span>').join('')+'</div>';
+  $('tServ').innerHTML = grupos.length ? ley + grupos.map(g => '<div class="grupo">'+esc(g.p.nombre)+'</div>'+(g.s.length ? '<table class="tabla"><tr><th>Servicio</th><th>Referencia</th><th>Día límite</th><th class="num-r">Valor ref.</th><th>Estado de pago</th></tr>'+
+    g.s.filter(s => s.activo!=='No').map(s => '<tr class="click" data-id="'+esc(s.id)+'"><td><b>'+esc(SERV_CORTO[s.servicio]||s.servicio)+'</b>'+(s.proveedor?'<div class="eti">'+esc(s.proveedor)+'</div>':'')+(servValido(s.servicio)?'':'<div class="eti terra">Sin categoría: edítalo</div>')+'</td><td>'+esc(s.tipo_ref||'')+' '+esc(s.referencia||'')+'</td><td>'+(s.dia_limite?'Día '+esc(s.dia_limite):'<span class="terra">Falta</span>')+'</td><td class="num-r">'+(s.valor_ref?cop(s.valor_ref):'—')+'</td><td>'+(semServ ? chipSem(semServ[s.id]) : chipSem(null))+'</td></tr>').join('')+'</table>' : '<div class="sub">Sin servicios activos a cargo de BLÜM</div>')).join('')
     : '<div class="vacio">Ninguna propiedad tiene servicios cargados</div>';
   $('tServ').querySelectorAll('tr[data-id]').forEach(r => r.onclick = () => fichaServicio(r.dataset.id));
 }
