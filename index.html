@@ -223,6 +223,7 @@ textarea{min-height:70px;resize:vertical}
 .scan-pie{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;padding:12px 16px calc(12px + env(safe-area-inset-bottom))}
 .scan-chk{display:flex;align-items:center;gap:8px;font-size:.85rem}.scan-bots{display:flex;gap:8px;flex-wrap:wrap}
 .scan .btn{text-transform:none;letter-spacing:0;font-size:.9rem}.scan .btn.sec{background:transparent;color:#fff;border-color:rgba(255,255,255,.4)}.scan #scOk{background:var(--sage);color:#fff;border-color:var(--sage)}
+.scan-prev{position:absolute;inset:0;background:#1d1d1d;display:flex;flex-direction:column}.scan-prev .scan-area{display:flex;align-items:center;justify-content:center}.scan-prev img{max-width:100%;max-height:100%;object-fit:contain;background:#fff}
 .scan-chk input{width:auto;margin:0;accent-color:var(--sage)}.scan-chk{margin:0;text-transform:none;letter-spacing:0;color:#fff}
 .sem-ley{display:flex;gap:8px;flex-wrap:wrap;margin:4px 0 14px}
 .sem-ley .sem{cursor:pointer;border:1.5px solid transparent;font-family:inherit}.sem-ley .sem.on{border-color:currentColor}.sem-ley .sem.off{opacity:.45}
@@ -988,7 +989,7 @@ function ordenarEsquinas(p){
 function detectarDocumento(cv, canvas){
   const src = cv.imread(canvas), g = new cv.Mat(), e = new cv.Mat(), cont = new cv.MatVector(), jer = new cv.Mat();
   const area = canvas.width * canvas.height;
-  let mejor = null;
+  const cuads = [];
   try {
     cv.cvtColor(src, g, cv.COLOR_RGBA2GRAY);
     cv.GaussianBlur(g, g, new cv.Size(5,5), 0);
@@ -1002,15 +1003,16 @@ function detectarDocumento(cv, canvas){
         const c = cont.get(i), a = cv.contourArea(c);
         if (a < area*0.15 || a > area*0.985) { c.delete(); continue; }
         const ap = new cv.Mat(); cv.approxPolyDP(c, ap, 0.02*cv.arcLength(c, true), true);
-        if (ap.rows === 4 && cv.isContourConvex(ap) && a > mA) {
-          mA = a; mejor = []; for (let j = 0; j < 4; j++) mejor.push({ x: ap.data32S[j*2], y: ap.data32S[j*2+1] });
+        if (ap.rows === 4 && cv.isContourConvex(ap)) {
+          const qd = []; for (let j = 0; j < 4; j++) qd.push({ x: ap.data32S[j*2], y: ap.data32S[j*2+1] }); cuads.push(qd);
         }
         ap.delete(); c.delete();
       }
-      if (mejor) break;
     }
   } finally { src.delete(); g.delete(); e.delete(); cont.delete(); jer.delete(); }
-  return mejor ? ordenarEsquinas(mejor) : null;
+  // Todos los candidatos (contornos + líneas) se puntúan igual: bordes que coinciden, papel más claro que el fondo, tamaño
+  const l = detectarPorLineas(cv, canvas, cuads);
+  return l ? ordenarEsquinas(l) : null;
 }
 /** El recorte es válido si es convexo, no está cruzado y ocupa al menos el 5 % de la imagen */
 function recorteValido(q, W, H){
@@ -1023,6 +1025,68 @@ function recorteValido(q, W, H){
   }
   return Math.abs(area)/2 >= W*H*0.05;
 }
+/** Respaldo: arma el cuadrilátero con las líneas rectas más largas (sirve con sombras, papeles doblados o un borde
+ *  que se pierde con el fondo). Puntúa bordes que coinciden × contraste papel claro / fondo × tamaño. */
+function detectarPorLineas(cv, canvas, extra){
+  const W = canvas.width, H = canvas.height, src = cv.imread(canvas);
+  try { return detectarLineas_(cv, src, W, H, extra); } finally { src.delete(); }
+}
+function detectarLineas_(cv, src, W, H, extra){
+  const g=new cv.Mat(), e=new cv.Mat(), ed=new cv.Mat(), lin=new cv.Mat();
+  try{
+  cv.cvtColor(src,g,cv.COLOR_RGBA2GRAY);
+  // borra el texto (letras pequeñas) para que no cree líneas falsas: cierre morfológico con el color del papel
+  const bl=new cv.Mat(), kt=cv.getStructuringElement(cv.MORPH_RECT,new cv.Size(9,9));
+  cv.morphologyEx(g,bl,cv.MORPH_CLOSE,kt); kt.delete(); cv.GaussianBlur(bl,bl,new cv.Size(5,5),0);
+  cv.Canny(bl,e,30,90); bl.delete();
+  const k=cv.getStructuringElement(cv.MORPH_RECT,new cv.Size(5,5)); cv.dilate(e,ed,k); k.delete();
+  const md=Math.min(W,H);
+  cv.HoughLinesP(e,lin,1,Math.PI/180,40,md*0.12,md*0.04);
+  const V=[],Hh=[];
+  for(let i=0;i<lin.rows;i++){
+    const [x1,y1,x2,y2]=[lin.data32S[i*4],lin.data32S[i*4+1],lin.data32S[i*4+2],lin.data32S[i*4+3]];
+    const len=Math.hypot(x2-x1,y2-y1); let ang=Math.atan2(y2-y1,x2-x1); if(ang<0)ang+=Math.PI;
+    const deg=ang*180/Math.PI, nx=-Math.sin(ang), ny=Math.cos(ang), rho=x1*nx+y1*ny;
+    const L={ang,nx,ny,rho,len};
+    if(Math.abs(deg-90)<35) V.push(L); else if(deg<35||deg>145) Hh.push(L);
+  }
+  const agrupar=ls=>{ const cl=[]; ls.sort((a,b)=>b.len-a.len).forEach(l=>{
+      const c=cl.find(c=>Math.abs(Math.sin(c.ang-l.ang))<0.09 && Math.abs(c.rho-l.rho*(Math.cos(c.ang-l.ang)>0?1:-1))<md*0.025);
+      if(c) c.len+=l.len; else cl.push(Object.assign({},l)); }); return cl.slice(0,10); };
+  const bord=[{nx:1,ny:0,rho:1,b:1},{nx:1,ny:0,rho:W-2,b:1},{nx:0,ny:1,rho:1,b:1},{nx:0,ny:1,rho:H-2,b:1}];
+  const vs=agrupar(V).concat([bord[0],bord[1]]), hs=agrupar(Hh).concat([bord[2],bord[3]]);
+  const cruz=(a,b)=>{const d=a.nx*b.ny-a.ny*b.nx; if(Math.abs(d)<1e-6)return null; return {x:(a.rho*b.ny-a.ny*b.rho)/d,y:(a.nx*b.rho-a.rho*b.nx)/d};};
+  const G=g.data, ED=ed.data, px=(x,y)=>{x=Math.round(x);y=Math.round(y); return (x<0||y<0||x>=W||y>=H)?-1:y*W+x;};
+  let mejor=null, ms=0;
+  const cands = (extra || []).map(q => q.map(o => ({ x:o.x, y:o.y })));
+  for(let a=0;a<vs.length;a++)for(let b=a+1;b<vs.length;b++)for(let c=0;c<hs.length;c++)for(let d=c+1;d<hs.length;d++)
+    cands.push([cruz(vs[a],hs[c]),cruz(vs[b],hs[c]),cruz(vs[b],hs[d]),cruz(vs[a],hs[d])]);
+  for (const p of cands) {
+    if(p.some(q=>!q||q.x<-W*0.02||q.y<-H*0.02||q.x>W*1.02||q.y>H*1.02)) continue;
+    // orden y convexidad
+    const cx=(p[0].x+p[1].x+p[2].x+p[3].x)/4, cy=(p[0].y+p[1].y+p[2].y+p[3].y)/4;
+    p.sort((u,v)=>Math.atan2(u.y-cy,u.x-cx)-Math.atan2(v.y-cy,v.x-cx));
+    let ar=0; for(let i=0;i<4;i++){const u=p[i],v=p[(i+1)%4]; ar+=u.x*v.y-v.x*u.y;} ar=Math.abs(ar)/2;
+    if(ar<W*H*0.08||ar>W*H*0.97) continue;
+    let sop=0, fuera=0, nf=0, lados=0;
+    for(let i=0;i<4;i++){ const u=p[i],v=p[(i+1)%4], L=Math.hypot(v.x-u.x,v.y-u.y); let hit=0,n=0;
+      const enBorde=(Math.abs(u.x-v.x)<3&&(u.x<4||u.x>W-5))||(Math.abs(u.y-v.y)<3&&(u.y<4||u.y>H-5));
+      if(enBorde){ sop+=0.25; lados++; continue; }
+      const ox=-(v.y-u.y)/L, oy=(v.x-u.x)/L, sgn=((cx-u.x)*ox+(cy-u.y)*oy)>0?-1:1, off=md*0.03;
+      for(let t=0.05;t<=0.95;t+=0.03){ const x=u.x+(v.x-u.x)*t, y=u.y+(v.y-u.y)*t, j=px(x,y); if(j<0)continue; n++; if(ED[j])hit++;
+        const k2=px(x+sgn*ox*off,y+sgn*oy*off); if(k2>=0){fuera+=G[k2];nf++;} }
+      const s=n?hit/n:0; sop+=s; }
+    sop/=4; if(lados>2) continue;
+    let dentro=0,nd=0; for(let u=0.1;u<0.95;u+=0.1)for(let v=0.1;v<0.95;v+=0.1){ const x=(p[0].x*(1-u)+p[1].x*u)*(1-v)+(p[3].x*(1-u)+p[2].x*u)*v, y=(p[0].y*(1-u)+p[1].y*u)*(1-v)+(p[3].y*(1-u)+p[2].y*u)*v; const j=px(x,y); if(j>=0){dentro+=G[j];nd++;} }
+    const con=(dentro/nd-(nf?fuera/nf:dentro/nd))/255;
+    const sc=sop*Math.max(0,con)*Math.sqrt(ar/(W*H));
+    if(con<0.12||sop<0.45) continue;
+    if(sc>ms){ms=sc;mejor={p,sop:+sop.toFixed(2),con:+con.toFixed(2),ar:+(ar/W/H).toFixed(2),sc:+sc.toFixed(3)};}
+  }
+  return mejor ? mejor.p : null;
+  } finally { g.delete();e.delete();ed.delete();lin.delete(); }
+}
+
 /** Homografía que lleva el rectángulo destino (0..w,0..h) a los 4 puntos origen */
 function homografia(w, h, q){
   const d = [[0,0],[w,0],[w,h],[0,h]], A = [], b = [];
@@ -1102,7 +1166,7 @@ function escanearSoporte(file){
       if (!url) return resolve(file);
       const W = base.width, H = base.height, foco = document.activeElement;
       // Sin detección, las esquinas arrancan en el borde: "Recortar y usar" no corta nada que no se haya ajustado
-      let q = [{x:0,y:0},{x:W,y:0},{x:W,y:H},{x:0,y:H}], arrastre = -1, cerrado = false, tocado = false;
+      let q = [{x:0,y:0},{x:W,y:0},{x:W,y:H},{x:0,y:H}], arrastre = -1, cerrado = false, tocado = false, urlPrev = '';
       const ov = document.createElement('div'); ov.className = 'scan'; ov.setAttribute('role','dialog'); ov.setAttribute('aria-modal','true'); ov.setAttribute('aria-label','Recortar soporte');
       ov.innerHTML = '<div class="scan-cab"><b>Recortar soporte</b><span id="scMsg" aria-live="polite">Buscando los bordes…</span></div>'+
         '<div class="scan-area"><svg id="scSvg" viewBox="0 0 '+W+' '+H+'" preserveAspectRatio="xMidYMid meet" aria-label="Arrastra las 4 esquinas al borde del soporte"><image href="'+url+'" width="'+W+'" height="'+H+'"/>'+
@@ -1132,7 +1196,7 @@ function escanearSoporte(file){
       document.addEventListener('keydown', tecla);
       const cerrar = v => {
         if (cerrado) return; cerrado = true;
-        document.removeEventListener('keydown', tecla); ov.remove(); URL.revokeObjectURL(url);
+        document.removeEventListener('keydown', tecla); ov.remove(); URL.revokeObjectURL(url); if (urlPrev) URL.revokeObjectURL(urlPrev);
         base.width = base.height = 0;   // libera la memoria del canvas (Safari)
         if (foco && foco.focus) try { foco.focus(); } catch(e){}
         resolve(v);
@@ -1148,9 +1212,21 @@ function escanearSoporte(file){
           let c = null;
           try {
             c = enderezar(base, qq, ov.querySelector('#scReal').checked);
-            c.toBlob(b => { const f = b ? new File([b], file.name.replace(/\.\w+$/, '')+'-recortado.jpg', { type:'image/jpeg' }) : file; c.width = c.height = 0; cerrar(f); }, 'image/jpeg', 0.85);
+            c.toBlob(b => { c.width = c.height = 0; if (cerrado) return; if (!b) { cerrar(file); return; } vistaPrevia(new File([b], file.name.replace(/\.\w+$/, '')+'-recortado.jpg', { type:'image/jpeg' })); }, 'image/jpeg', 0.85);
           } catch(e) { if (c) c.width = c.height = 0; toast('No se pudo recortar: se usa la foto completa', true); cerrar(file); }
         }, 30);
+      };
+      // Vista previa del resultado: "Usar" o "Repetir" (vuelve a las esquinas)
+      const vistaPrevia = f => {
+        const u = URL.createObjectURL(f), pv = document.createElement('div'); pv.className = 'scan-prev';
+        pv.innerHTML = '<div class="scan-cab"><b>¿Quedó bien?</b><span>Revisa que se lea todo el soporte</span></div><div class="scan-area"><img alt="Soporte recortado" src="'+u+'"></div>'+
+          '<div class="scan-pie"><span></span><div class="scan-bots"><button type="button" class="btn sec chico" data-a="can">Cancelar</button><button type="button" class="btn sec chico" data-a="rep">Repetir</button><button type="button" class="btn chico" data-a="ok">Usar</button></div></div>';
+        ov.appendChild(pv);
+        const ok = pv.querySelector('[data-a="ok"]'); ok.focus();
+        urlPrev = u;
+        ok.onclick = () => cerrar(f);
+        pv.querySelector('[data-a="can"]').onclick = () => cerrar(null);
+        pv.querySelector('[data-a="rep"]').onclick = () => { URL.revokeObjectURL(u); urlPrev = ''; pv.remove(); bOk.disabled = false; msg.textContent = 'Ajusta las esquinas y vuelve a recortar'; bOk.focus(); };
       };
       // Detección automática (no bloquea: se puede recortar a mano mientras carga)
       conTiempo(cargarOpenCV(), 25000).then(({ cv }) => {
@@ -1162,7 +1238,7 @@ function escanearSoporte(file){
         if (cerrado || tocado) return;
         // Si lo detectado cubre casi toda la imagen (pantallazo o foto ya encuadrada), no se propone recorte
         if (d) { let a = 0; for (let i = 0; i < 4; i++) a += d[i].x*d[(i+1)%4].y - d[(i+1)%4].x*d[i].y; if (Math.abs(a)/2 > c0w*c0h*0.85) { msg.textContent = 'La foto ya está encuadrada · ajusta si hace falta'; return; } }
-        if (d) { const cx = d.reduce((a,p) => a+p.x, 0)/4, cy = d.reduce((a,p) => a+p.y, 0)/4; q = d.map(p => ({ x: (cx + (p.x-cx)*0.99)/k, y: (cy + (p.y-cy)*0.99)/k })); pintar(); msg.textContent = 'Bordes detectados · ajusta si hace falta'; }
+        if (d) { const cx = d.reduce((a,p) => a+p.x, 0)/4, cy = d.reduce((a,p) => a+p.y, 0)/4; q = d.map(p => ({ x: Math.max(0, Math.min(W, (cx + (p.x-cx)*0.99)/k)), y: Math.max(0, Math.min(H, (cy + (p.y-cy)*0.99)/k)) })); pintar(); msg.textContent = 'Bordes detectados · ajusta si hace falta'; }
         else msg.textContent = 'No encontré los bordes: arrastra las esquinas o usa la foto completa';
       }).catch(() => { if (!cerrado) msg.textContent = 'Arrastra las esquinas al borde del soporte'; });
     }
