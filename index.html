@@ -217,7 +217,17 @@ textarea{min-height:70px;resize:vertical}
 .sem{display:inline-flex;align-items:center;gap:6px;font-size:.72rem;padding:3px 9px;border-radius:20px;white-space:nowrap;font-weight:600}
 .sem::before{content:'';width:8px;height:8px;border-radius:50%;background:currentColor}
 .sem.pagado{background:#E3F1E3;color:#2E7D32}.sem.vencido{background:#FDE8E7;color:#B42318}.sem.revision{background:#FFF4CC;color:#8A6D00}.sem.ciclo{background:#E3EEFA;color:#1F5FA8}.sem.sin_dia,.sem.cargando{background:var(--cream2);color:var(--muted)}
-.sem-ley{display:flex;gap:8px;flex-wrap:wrap;margin:4px 0 12px}.sem-sub{font-size:.7rem;color:var(--muted);margin-top:3px}
+.sem-ley{display:flex;gap:8px;flex-wrap:wrap;margin:4px 0 14px}
+.sem-ley .sem{cursor:pointer;border:1.5px solid transparent;font-family:inherit}.sem-ley .sem.on{border-color:currentColor}.sem-ley .sem.off{opacity:.45}
+.gprop{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;background:var(--cream2);border-left:4px solid var(--sage);border-radius:8px;padding:10px 14px;margin:22px 0 6px}
+.sem-ley + .gprop{margin-top:4px}
+.gprop.alerta h3 svg{stroke:var(--red)}
+@media(max-width:600px){#m-servicios .herr{flex-wrap:wrap}#m-servicios .herr select{flex:1 1 140px}}
+.gprop h3{font-size:1rem;font-weight:700;letter-spacing:.01em;display:flex;align-items:center;gap:8px}
+.gprop h3 svg{width:17px;height:17px;stroke:var(--sage);fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.gprop .res{display:flex;gap:6px;flex-wrap:wrap;font-size:.72rem;color:var(--muted)}
+.gprop.alerta{border-left-color:var(--red)}
+.tabla.serv{margin-left:4px}.tabla.serv td:first-child{padding-left:18px}.sem-sub{font-size:.7rem;color:var(--muted);margin-top:3px}
 .chip-c{display:inline-block;font-size:.72rem;padding:2px 8px;border-radius:10px;background:var(--cream);white-space:nowrap}
 .chip-c.verde{background:var(--sage-l);color:var(--sage)}.chip-c.terra{background:var(--red-l);color:var(--red)}
 #rTabla{overflow-x:auto}
@@ -503,6 +513,8 @@ textarea{min-height:70px;resize:vertical}
       <section id="m-servicios" class="oculto">
         <div class="herr">
           <select id="fsProp"></select>
+          <select id="fsServ"></select>
+          <select id="fsEst"></select>
           <button class="btn chico" id="bNuevoServ">＋ Nuevo servicio</button>
         </div>
         <div class="card tabla-wrap"><div id="tServ"></div></div>
@@ -1687,14 +1699,33 @@ function pintarServicios(){
   const sel = $('fsProp'), act = sel.value;
   const conServ = dir.propiedades.filter(p => p.activa!=='No');
   opciones(sel, [{v:'',t:'Todas las propiedades'}].concat(conServ.map(p => ({ v:p.id, t:p.nombre }))), act);
-  const grupos = conServ.filter(p => !sel.value || p.id===sel.value).map(p => ({ p, s: dir.servicios.filter(x => x.propiedad_id===p.id && x.activo!=='No') })).filter(g => g.s.length || sel.value);
-  const cuenta = {}; if (semServ) grupos.forEach(g => g.s.forEach(s => { const e = semServ[s.id]; if (e) cuenta[e.estado] = (cuenta[e.estado]||0)+1; }));
-  const ley = '<div class="sem-ley">'+['vencido','revision','ciclo','pagado'].map(k => '<span class="sem '+k+'">'+SEM_TXT[k]+(semServ?' · '+(cuenta[k]||0):'')+'</span>').join('')+'</div>';
-  $('tServ').innerHTML = grupos.length ? ley + grupos.map(g => '<div class="grupo">'+esc(g.p.nombre)+'</div>'+(g.s.length ? '<table class="tabla"><tr><th>Servicio</th><th>Referencia</th><th>Día límite</th><th class="num-r">Valor ref.</th><th>Estado de pago</th></tr>'+
-    g.s.filter(s => s.activo!=='No').map(s => '<tr class="click" data-id="'+esc(s.id)+'"><td><b>'+esc(SERV_CORTO[s.servicio]||s.servicio)+'</b>'+(s.proveedor?'<div class="eti">'+esc(s.proveedor)+'</div>':'')+(servValido(s.servicio)?'':'<div class="eti terra">Sin categoría: edítalo</div>')+'</td><td>'+esc(s.tipo_ref||'')+' '+esc(s.referencia||'')+'</td><td>'+(s.dia_limite?'Día '+esc(s.dia_limite):'<span class="terra">Falta</span>')+'</td><td class="num-r">'+(s.valor_ref?cop(s.valor_ref):'—')+'</td><td>'+(semServ ? chipSem(semServ[s.id]) : chipSem(null))+'</td></tr>').join('')+'</table>' : '<div class="sub">Sin servicios activos a cargo de BLÜM</div>')).join('')
-    : '<div class="vacio">Ninguna propiedad tiene servicios cargados</div>';
+  const activos = dir.servicios.filter(x => x.activo!=='No' && conServ.some(p => p.id===x.propiedad_id));
+  const corto = t => SERV_CORTO[t] || t;
+  const tipos = [...new Set(activos.map(x => x.servicio))].sort((a,b) => corto(a).localeCompare(corto(b)));
+  opciones($('fsServ'), [{v:'',t:'Todos los servicios'}].concat(tipos.map(t => ({ v:t, t:corto(t) }))), $('fsServ').value);
+  opciones($('fsEst'), [{v:'',t:'Todos los estados'}].concat(['vencido','revision','ciclo','pagado','sin_dia'].map(k => ({ v:k, t:SEM_TXT[k] }))), $('fsEst').value);
+  const fServ = $('fsServ').value, fEst = $('fsEst').value;
+  const est = s => semServ && semServ[s.id] ? semServ[s.id].estado : '';
+  const pasaServ = s => !fServ || s.servicio===fServ;
+  // Conteos de la leyenda con los filtros de propiedad y servicio (no el de estado)
+  const base = activos.filter(s => (!sel.value || s.propiedad_id===sel.value) && pasaServ(s));
+  const cuenta = {}; base.forEach(s => { const e = est(s); if (e) cuenta[e] = (cuenta[e]||0)+1; });
+  const ley = '<div class="sem-ley">'+['vencido','revision','ciclo','pagado'].map(k => '<button type="button" class="sem '+k+(fEst===k?' on':fEst?' off':'')+'" aria-pressed="'+(fEst===k)+'" data-est="'+k+'" title="Filtrar por '+SEM_TXT[k].toLowerCase()+'">'+SEM_TXT[k]+(semServ?' · '+(cuenta[k]||0):'')+'</button>').join('')+'</div>';
+  const filtro = fServ || fEst;
+  const grupos = conServ.filter(p => !sel.value || p.id===sel.value)
+    .map(p => ({ p, s: base.filter(x => x.propiedad_id===p.id && (!fEst || est(x)===fEst)) }))
+    .filter(g => g.s.length || (sel.value && !filtro));
+  const icoCasa = '<svg viewBox="0 0 24 24"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V21h14V9.5"/></svg>';
+  const resumen = g => { const c = {}; g.s.forEach(s => { const e = est(s); if (e) c[e] = (c[e]||0)+1; });
+    return '<div class="res"><span>'+g.s.length+' servicio'+(g.s.length===1?'':'s')+'</span>'+(c.vencido?'<span class="sem vencido">'+c.vencido+' vencido'+(c.vencido>1?'s':'')+'</span>':'')+(c.revision?'<span class="sem revision">'+c.revision+' en revisión</span>':'')+'</div>'; };
+  $('tServ').innerHTML = (activos.length ? ley : '') + (grupos.length ? grupos.map(g => '<div class="gprop'+(g.s.some(s => est(s)==='vencido')?' alerta':'')+'"><h3>'+icoCasa+esc(g.p.nombre)+'</h3>'+resumen(g)+'</div>'+(g.s.length ? '<table class="tabla serv"><tr><th>Servicio</th><th>Referencia</th><th>Día límite</th><th class="num-r">Valor ref.</th><th>Estado de pago</th></tr>'+
+    g.s.map(s => '<tr class="click" data-id="'+esc(s.id)+'"><td><b>'+esc(SERV_CORTO[s.servicio]||s.servicio)+'</b>'+(s.proveedor?'<div class="eti">'+esc(s.proveedor)+'</div>':'')+(servValido(s.servicio)?'':'<div class="eti terra">Sin categoría: edítalo</div>')+'</td><td>'+esc(s.tipo_ref||'')+' '+esc(s.referencia||'')+'</td><td>'+(s.dia_limite?'Día '+esc(s.dia_limite):'<span class="terra">Falta</span>')+'</td><td class="num-r">'+(s.valor_ref?cop(s.valor_ref):'—')+'</td><td>'+(semServ ? chipSem(semServ[s.id]) : chipSem(null))+'</td></tr>').join('')+'</table>' : '<div class="sub">Sin servicios activos a cargo de BLÜM</div>')).join('')
+    : '<div class="vacio">'+(fEst && !semServ ? 'Cargando estado de pago…' : filtro ? 'Ningún servicio con esos filtros' : 'Ninguna propiedad tiene servicios cargados')+'</div>');
   $('tServ').querySelectorAll('tr[data-id]').forEach(r => r.onclick = () => fichaServicio(r.dataset.id));
+  $('tServ').querySelectorAll('[data-est]').forEach(b => b.onclick = () => { $('fsEst').value = $('fsEst').value===b.dataset.est ? '' : b.dataset.est; pintarServicios(); });
 }
+$('fsServ').addEventListener('change', pintarServicios);
+$('fsEst').addEventListener('change', pintarServicios);
 $('fsProp').addEventListener('change', pintarServicios);
 $('bNuevoServ').onclick = () => abrirEditor('Servicios', null, { propiedad_id: $('fsProp').value, activo:'Sí' });
 
