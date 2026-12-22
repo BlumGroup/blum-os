@@ -146,7 +146,7 @@ textarea{min-height:70px;resize:vertical}
 .modo-edicion{background:var(--gold-l);border-radius:8px;padding:10px 12px;font-size:.85rem;margin-bottom:12px;display:flex;justify-content:space-between;align-items:center;gap:10px}
 .msg-err{background:var(--red-l);color:var(--red);border-radius:8px;padding:10px 12px;font-size:.85rem;margin-top:12px;white-space:pre-line}
 .progreso{font-size:.82rem;color:var(--muted);margin-top:8px;text-align:center}
-.toast{position:fixed;left:50%;transform:translateX(-50%);bottom:24px;background:var(--ink);color:#fff;padding:12px 16px;border-radius:10px;font-size:.88rem;z-index:60;max-width:92vw;box-shadow:0 6px 24px rgba(0,0,0,.2)}
+.toast{position:fixed;left:50%;transform:translateX(-50%);bottom:24px;background:var(--ink);color:#fff;padding:12px 16px;border-radius:10px;font-size:.88rem;z-index:260;max-width:92vw;box-shadow:0 6px 24px rgba(0,0,0,.2)}
 .toast.err{background:var(--red)}
 
 /* Login */
@@ -217,6 +217,13 @@ textarea{min-height:70px;resize:vertical}
 .sem{display:inline-flex;align-items:center;gap:6px;font-size:.72rem;padding:3px 9px;border-radius:20px;white-space:nowrap;font-weight:600}
 .sem::before{content:'';width:8px;height:8px;border-radius:50%;background:currentColor}
 .sem.pagado{background:#E3F1E3;color:#2E7D32}.sem.vencido{background:#FDE8E7;color:#B42318}.sem.revision{background:#FFF4CC;color:#8A6D00}.sem.ciclo{background:#E3EEFA;color:#1F5FA8}.sem.sin_dia,.sem.cargando{background:var(--cream2);color:var(--muted)}
+.scan{position:fixed;inset:0;z-index:200;background:#1d1d1d;color:#fff;display:flex;flex-direction:column}
+.scan-cab{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:12px 16px;font-size:.9rem}.scan-cab span{color:#cfd8cf;font-size:.8rem;text-align:right}
+.scan-area{flex:1;min-height:0;padding:8px}.scan-area svg{width:100%;height:100%;touch-action:none;display:block}.scan-area circle{cursor:grab}
+.scan-pie{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;padding:12px 16px calc(12px + env(safe-area-inset-bottom))}
+.scan-chk{display:flex;align-items:center;gap:8px;font-size:.85rem}.scan-bots{display:flex;gap:8px;flex-wrap:wrap}
+.scan .btn{text-transform:none;letter-spacing:0;font-size:.9rem}.scan .btn.sec{background:transparent;color:#fff;border-color:rgba(255,255,255,.4)}.scan #scOk{background:var(--sage);color:#fff;border-color:var(--sage)}
+.scan-chk input{width:auto;margin:0;accent-color:var(--sage)}.scan-chk{margin:0;text-transform:none;letter-spacing:0;color:#fff}
 .sem-ley{display:flex;gap:8px;flex-wrap:wrap;margin:4px 0 14px}
 .sem-ley .sem{cursor:pointer;border:1.5px solid transparent;font-family:inherit}.sem-ley .sem.on{border-color:currentColor}.sem-ley .sem.off{opacity:.45}
 .gprop{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;background:var(--cream2);border-left:4px solid var(--sage);border-radius:8px;padding:10px 14px;margin:22px 0 6px}
@@ -932,8 +939,236 @@ function comprimir(file){
 function aBase64(file){ return new Promise((ok,fail) => { const r=new FileReader(); r.onload=()=>ok(String(r.result).split(',')[1]); r.onerror=fail; r.readAsDataURL(file); }); }
 
 /* Lector de soportes: adjuntar el soporte primero → la IA propone los campos → quien registra revisa y guarda */
-$('bLeer').onclick = () => $('mLeer').click();
-$('mLeer').addEventListener('change', e => { const f = (e.target.files||[])[0]; e.target.value=''; if (f) leerSoporteUI(f); });
+$('bLeer').onclick = () => { $('mLeer').click(); setTimeout(() => cargarOpenCV().catch(() => {}), 300); };   // el detector carga mientras se elige la foto
+$('mLeer').addEventListener('change', async e => {
+  let f = (e.target.files||[])[0]; e.target.value=''; if (!f) return;
+  if (estado.archivos.length >= MAX_ARCH) return toast('Máximo '+MAX_ARCH+' archivos', true);
+  // Fotos de cámara (JPEG/HEIC/WebP) pasan por el escáner; los pantallazos (PNG) y GIF se usan tal cual
+  if (/^image\/(jpe?g|heic|heif|webp)$/i.test(f.type)) { f = await escanearSoporte(f); if (!f) return; }
+  leerSoporteUI(f);
+});
+/* Escáner de soportes (tipo CamScanner): detecta las 4 esquinas del papel con OpenCV.js (gratis, copia propia en vendor/,
+   se carga al elegir el soporte y queda en caché), permite ajustarlas con el dedo y endereza + recorta + mejora el contraste en el celular. */
+// Copia propia servida desde GitHub Pages (sin terceros). Licencia Apache-2.0: vendor/opencv-LICENSE.txt
+const OPENCV_URLS = ['vendor/opencv-4.10.0.js'];
+let cvProm = null;
+function cargarOpenCV(){
+  if (cvProm) return cvProm;
+  cvProm = new Promise((ok, fail) => {
+    // Ojo: el módulo de OpenCV tiene .then; resolver una promesa con él la deja en bucle. Se entrega envuelto en { cv }.
+    const fin = m => { window.cv = m; ok({ cv: m }); };
+    const listo = () => {
+      const c = window.cv;
+      if (c && c.Mat) return fin(c);
+      if (c && typeof c.then === 'function') return c.then(m => fin(m));
+      if (c) { c.onRuntimeInitialized = () => fin(c); return; }
+      fail(new Error('OpenCV no cargó'));
+    };
+    if (window.cv) return listo();
+    const probar = i => {
+      if (i >= OPENCV_URLS.length) return fail(new Error('Sin conexión con el detector'));
+      const sc = document.createElement('script'); sc.src = OPENCV_URLS[i]; sc.async = true;
+      sc.onload = listo; sc.onerror = () => { sc.remove(); probar(i+1); };
+      document.head.appendChild(sc);
+    };
+    probar(0);
+  });
+  cvProm.catch(() => { cvProm = null; });   // si falla, se reintenta la próxima vez
+  return cvProm;
+}
+const conTiempo = (p, ms) => Promise.race([p, new Promise((_, f) => setTimeout(() => f(new Error('tiempo')), ms))]);
+
+/** Ordena 4 puntos: arriba-izq, arriba-der, abajo-der, abajo-izq */
+function ordenarEsquinas(p){
+  const s = p.slice().sort((a,b) => (a.x+a.y)-(b.x+b.y));
+  const tl = s[0], br = s[3], resto = [s[1], s[2]].sort((a,b) => (a.y-a.x)-(b.y-b.x));
+  return [tl, resto[0], br, resto[1]];
+}
+/** Detecta el documento en un canvas reducido. Devuelve 4 puntos (en coords del canvas) o null. */
+function detectarDocumento(cv, canvas){
+  const src = cv.imread(canvas), g = new cv.Mat(), e = new cv.Mat(), cont = new cv.MatVector(), jer = new cv.Mat();
+  const area = canvas.width * canvas.height;
+  let mejor = null;
+  try {
+    cv.cvtColor(src, g, cv.COLOR_RGBA2GRAY);
+    cv.GaussianBlur(g, g, new cv.Size(5,5), 0);
+    const intentos = [() => { cv.Canny(g, e, 40, 120); const k = cv.getStructuringElement(cv.MORPH_RECT, new cv.Size(5,5)); cv.dilate(e, e, k); k.delete(); },
+                      () => { cv.threshold(g, e, 0, 255, cv.THRESH_BINARY + cv.THRESH_OTSU); }];
+    for (const prep of intentos) {
+      prep();
+      cv.findContours(e, cont, jer, cv.RETR_LIST, cv.CHAIN_APPROX_SIMPLE);
+      let mA = 0;
+      for (let i = 0; i < cont.size(); i++) {
+        const c = cont.get(i), a = cv.contourArea(c);
+        if (a < area*0.15 || a > area*0.985) { c.delete(); continue; }
+        const ap = new cv.Mat(); cv.approxPolyDP(c, ap, 0.02*cv.arcLength(c, true), true);
+        if (ap.rows === 4 && cv.isContourConvex(ap) && a > mA) {
+          mA = a; mejor = []; for (let j = 0; j < 4; j++) mejor.push({ x: ap.data32S[j*2], y: ap.data32S[j*2+1] });
+        }
+        ap.delete(); c.delete();
+      }
+      if (mejor) break;
+    }
+  } finally { src.delete(); g.delete(); e.delete(); cont.delete(); jer.delete(); }
+  return mejor ? ordenarEsquinas(mejor) : null;
+}
+/** El recorte es válido si es convexo, no está cruzado y ocupa al menos el 5 % de la imagen */
+function recorteValido(q, W, H){
+  let signo = 0, area = 0;
+  for (let i = 0; i < 4; i++) {
+    const a = q[i], b = q[(i+1)%4], c = q[(i+2)%4], z = (b.x-a.x)*(c.y-b.y) - (b.y-a.y)*(c.x-b.x);
+    if (Math.abs(z) < 1e-6) return false;
+    if (signo && Math.sign(z) !== signo) return false; signo = Math.sign(z);
+    area += a.x*b.y - b.x*a.y;
+  }
+  return Math.abs(area)/2 >= W*H*0.05;
+}
+/** Homografía que lleva el rectángulo destino (0..w,0..h) a los 4 puntos origen */
+function homografia(w, h, q){
+  const d = [[0,0],[w,0],[w,h],[0,h]], A = [], b = [];
+  for (let i = 0; i < 4; i++) {
+    const [x, y] = d[i], X = q[i].x, Y = q[i].y;
+    A.push([x, y, 1, 0, 0, 0, -x*X, -y*X]); b.push(X);
+    A.push([0, 0, 0, x, y, 1, -x*Y, -y*Y]); b.push(Y);
+  }
+  for (let c = 0; c < 8; c++) {   // eliminación gaussiana con pivoteo
+    let p = c; for (let r = c+1; r < 8; r++) if (Math.abs(A[r][c]) > Math.abs(A[p][c])) p = r;
+    [A[c], A[p]] = [A[p], A[c]]; [b[c], b[p]] = [b[p], b[c]];
+    for (let r = 0; r < 8; r++) if (r !== c) { const f = A[r][c]/A[c][c]; for (let k = c; k < 8; k++) A[r][k] -= f*A[c][k]; b[r] -= f*b[c]; }
+  }
+  return b.map((v, i) => v/A[i][i]).concat(1);
+}
+/** Endereza la zona de 4 puntos de la imagen y aplica realce (niveles automáticos). Devuelve un canvas. */
+function enderezar(sc, q, realzar){
+  const dist = (a, b) => Math.hypot(a.x-b.x, a.y-b.y);
+  let w = Math.max(dist(q[0], q[1]), dist(q[3], q[2])), h = Math.max(dist(q[0], q[3]), dist(q[1], q[2]));
+  const k = Math.min(1, IMG_MAX/Math.max(w, h)); w = Math.max(1, Math.round(w*k)); h = Math.max(1, Math.round(h*k));
+  const S = sc.getContext('2d').getImageData(0, 0, sc.width, sc.height).data, SW = sc.width, SH = sc.height;
+  const out = document.createElement('canvas'); out.width = w; out.height = h;
+  const ctx = out.getContext('2d'), D = ctx.createImageData(w, h), O = D.data, H = homografia(w, h, q);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const z = H[6]*x + H[7]*y + H[8], sx = (H[0]*x + H[1]*y + H[2])/z, sy = (H[3]*x + H[4]*y + H[5])/z;
+    const x0 = Math.max(0, Math.min(SW-2, sx|0)), y0 = Math.max(0, Math.min(SH-2, sy|0)), fx = Math.min(1, Math.max(0, sx-x0)), fy = Math.min(1, Math.max(0, sy-y0));
+    const i00 = (y0*SW + x0)*4, i10 = i00+4, i01 = i00 + SW*4, i11 = i01+4, o = (y*w + x)*4;
+    for (let c = 0; c < 3; c++) O[o+c] = (S[i00+c]*(1-fx) + S[i10+c]*fx)*(1-fy) + (S[i01+c]*(1-fx) + S[i11+c]*fx)*fy;
+    O[o+3] = 255;
+  }
+  if (realzar) {   // 1) empareja la iluminación (sombras y luz desigual): fondo de cada zona → blanco
+    const B = Math.max(16, Math.round(Math.max(w, h)/20)), gx = Math.ceil(w/B), gy = Math.ceil(h/B), fondo = new Float32Array(gx*gy);
+    for (let by = 0; by < gy; by++) for (let bx = 0; bx < gx; bx++) {
+      const hs = new Uint32Array(64); let n = 0;
+      for (let y = by*B; y < Math.min(h, (by+1)*B); y += 2) for (let x = bx*B; x < Math.min(w, (bx+1)*B); x += 2) { const i = (y*w + x)*4; hs[((O[i]*0.299 + O[i+1]*0.587 + O[i+2]*0.114)/4)|0]++; n++; }
+      let acc = 0, v = 63; for (; v > 0; v--) { acc += hs[v]; if (acc > n*0.25) break; }   // percentil 75: el papel, no la tinta
+      fondo[by*gx + bx] = v*4 + 2;
+    }
+    const suave = new Float32Array(gx*gy);
+    for (let y = 0; y < gy; y++) for (let x = 0; x < gx; x++) { let t = 0, c = 0; for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) { const xx = x+dx, yy = y+dy; if (xx >= 0 && yy >= 0 && xx < gx && yy < gy) { t += fondo[yy*gx + xx]; c++; } } suave[y*gx + x] = t/c; }
+    for (let y = 0; y < h; y++) {
+      const fy = Math.min(gy-1, Math.max(0, y/B - 0.5)), y0 = Math.floor(fy), y1 = Math.min(gy-1, y0+1), ty = fy - y0;
+      for (let x = 0; x < w; x++) {
+        const fx = Math.min(gx-1, Math.max(0, x/B - 0.5)), x0 = Math.floor(fx), x1 = Math.min(gx-1, x0+1), tx = fx - x0;
+        const bg = (suave[y0*gx+x0]*(1-tx) + suave[y0*gx+x1]*tx)*(1-ty) + (suave[y1*gx+x0]*(1-tx) + suave[y1*gx+x1]*tx)*ty;
+        const g = Math.min(3, Math.max(1, 245/Math.max(1, bg))), i = (y*w + x)*4;
+        O[i] = Math.min(255, O[i]*g); O[i+1] = Math.min(255, O[i+1]*g); O[i+2] = Math.min(255, O[i+2]*g);
+      }
+    }
+    // 2) niveles automáticos sobre la luminancia (percentil 2–98): fondo blanco, texto oscuro, sin perder color
+    const hist = new Uint32Array(256), n = w*h;
+    for (let i = 0; i < O.length; i += 4) hist[(O[i]*0.299 + O[i+1]*0.587 + O[i+2]*0.114)|0]++;
+    let lo = 0, hi = 255, acc = 0;
+    for (let v = 0; v < 256; v++) { acc += hist[v]; if (acc > n*0.02) { lo = v; break; } }
+    acc = 0; for (let v = 255; v >= 0; v--) { acc += hist[v]; if (acc > n*0.02) { hi = v; break; } }
+    if (hi - lo > 30) { const f = 255/(hi-lo); for (let i = 0; i < O.length; i += 4) for (let c = 0; c < 3; c++) O[i+c] = Math.max(0, Math.min(255, (O[i+c]-lo)*f)); }
+  }
+  ctx.putImageData(D, 0, 0);
+  if (!H.every(Number.isFinite)) throw new Error('recorte inválido');
+  return out;
+}
+/** Abre el escáner. Resuelve con el File recortado, el original (si elige "Usar sin recortar") o null (Cancelar). */
+function escanearSoporte(file){
+  return new Promise(resolve => {
+    const url0 = URL.createObjectURL(file), img = new Image();
+    img.onerror = () => { URL.revokeObjectURL(url0); resolve(file); };   // formato que el navegador no abre: sigue sin recortar
+    img.onload = () => {
+      URL.revokeObjectURL(url0);
+      // Una sola imagen base (orientación ya aplicada, ≤3000 px) para la vista, la detección y el recorte
+      const kb = Math.min(1, 3000/Math.max(img.naturalWidth, img.naturalHeight));
+      const base = document.createElement('canvas'); base.width = Math.round(img.naturalWidth*kb); base.height = Math.round(img.naturalHeight*kb);
+      base.getContext('2d').drawImage(img, 0, 0, base.width, base.height);
+      base.toBlob(bl => abrir(base, bl ? URL.createObjectURL(bl) : ''), 'image/jpeg', 0.9);
+    };
+    img.src = url0;
+    function abrir(base, url){
+      if (!url) return resolve(file);
+      const W = base.width, H = base.height, foco = document.activeElement;
+      // Sin detección, las esquinas arrancan en el borde: "Recortar y usar" no corta nada que no se haya ajustado
+      let q = [{x:0,y:0},{x:W,y:0},{x:W,y:H},{x:0,y:H}], arrastre = -1, cerrado = false, tocado = false;
+      const ov = document.createElement('div'); ov.className = 'scan'; ov.setAttribute('role','dialog'); ov.setAttribute('aria-modal','true'); ov.setAttribute('aria-label','Recortar soporte');
+      ov.innerHTML = '<div class="scan-cab"><b>Recortar soporte</b><span id="scMsg" aria-live="polite">Buscando los bordes…</span></div>'+
+        '<div class="scan-area"><svg id="scSvg" viewBox="0 0 '+W+' '+H+'" preserveAspectRatio="xMidYMid meet" aria-label="Arrastra las 4 esquinas al borde del soporte"><image href="'+url+'" width="'+W+'" height="'+H+'"/>'+
+        '<path id="scSombra" fill="rgba(0,0,0,.45)" fill-rule="evenodd"/><polygon id="scPol" fill="none" stroke="#6B8E6B" stroke-width="'+(Math.max(W,H)/220)+'"/>'+
+        [0,1,2,3].map(i => '<circle data-i="'+i+'" r="'+(Math.max(W,H)/30)+'" fill="rgba(107,142,107,.35)" stroke="#fff" stroke-width="'+(Math.max(W,H)/300)+'"/>').join('')+'</svg></div>'+
+        '<div class="scan-pie"><label class="scan-chk"><input type="checkbox" id="scReal" checked> Mejorar contraste</label>'+
+        '<div class="scan-bots"><button type="button" class="btn sec chico" id="scCan">Cancelar</button><button type="button" class="btn sec chico" id="scOrig">Usar sin recortar</button><button type="button" class="btn chico" id="scOk">Recortar y usar</button></div></div>';
+      document.body.appendChild(ov);
+      const svg = ov.querySelector('#scSvg'), pol = ov.querySelector('#scPol'), som = ov.querySelector('#scSombra'), circ = ov.querySelectorAll('circle'), msg = ov.querySelector('#scMsg'), bOk = ov.querySelector('#scOk');
+      bOk.focus();
+      const pintar = () => {
+        pol.setAttribute('points', q.map(p => p.x+','+p.y).join(' '));
+        som.setAttribute('d', 'M0 0H'+W+'V'+H+'H0Z M'+q.map(p => p.x+' '+p.y).join(' L')+'Z');
+        circ.forEach((c, i) => { c.setAttribute('cx', q[i].x); c.setAttribute('cy', q[i].y); });
+      };
+      pintar();
+      const aImg = ev => { const p = svg.createSVGPoint(); p.x = ev.clientX; p.y = ev.clientY; const r = p.matrixTransform(svg.getScreenCTM().inverse()); return { x: Math.max(0, Math.min(W, r.x)), y: Math.max(0, Math.min(H, r.y)) }; };
+      svg.addEventListener('pointerdown', ev => {
+        const p = aImg(ev); let mi = -1, md = Infinity;
+        q.forEach((c, i) => { const d = Math.hypot(c.x-p.x, c.y-p.y); if (d < md) { md = d; mi = i; } });
+        if (md < Math.max(W, H)/6) { arrastre = mi; tocado = true; try { svg.setPointerCapture(ev.pointerId); } catch(e){} ev.preventDefault(); }
+      });
+      svg.addEventListener('pointermove', ev => { if (arrastre < 0) return; q[arrastre] = aImg(ev); pintar(); ev.preventDefault(); });
+      const soltar = () => { if (arrastre >= 0) { arrastre = -1; msg.textContent = 'Ajusta las esquinas si hace falta'; } };
+      svg.addEventListener('pointerup', soltar); svg.addEventListener('pointercancel', soltar);
+      const tecla = ev => { if (ev.key === 'Escape') { ev.preventDefault(); cerrar(null); } };
+      document.addEventListener('keydown', tecla);
+      const cerrar = v => {
+        if (cerrado) return; cerrado = true;
+        document.removeEventListener('keydown', tecla); ov.remove(); URL.revokeObjectURL(url);
+        base.width = base.height = 0;   // libera la memoria del canvas (Safari)
+        if (foco && foco.focus) try { foco.focus(); } catch(e){}
+        resolve(v);
+      };
+      ov.querySelector('#scCan').onclick = () => cerrar(null);
+      ov.querySelector('#scOrig').onclick = () => cerrar(file);
+      bOk.onclick = () => {
+        const qq = ordenarEsquinas(q);
+        if (!recorteValido(qq, W, H)) { msg.textContent = 'Las esquinas quedaron muy juntas o cruzadas: ajústalas'; return; }
+        bOk.disabled = true; msg.textContent = 'Recortando…';
+        setTimeout(() => {
+          if (cerrado) return;
+          let c = null;
+          try {
+            c = enderezar(base, qq, ov.querySelector('#scReal').checked);
+            c.toBlob(b => { const f = b ? new File([b], file.name.replace(/\.\w+$/, '')+'-recortado.jpg', { type:'image/jpeg' }) : file; c.width = c.height = 0; cerrar(f); }, 'image/jpeg', 0.85);
+          } catch(e) { if (c) c.width = c.height = 0; toast('No se pudo recortar: se usa la foto completa', true); cerrar(file); }
+        }, 30);
+      };
+      // Detección automática (no bloquea: se puede recortar a mano mientras carga)
+      conTiempo(cargarOpenCV(), 25000).then(({ cv }) => {
+        if (cerrado || tocado) return;
+        const k = Math.min(1, 800/Math.max(W, H)), c = document.createElement('canvas');
+        c.width = Math.round(W*k); c.height = Math.round(H*k); c.getContext('2d').drawImage(base, 0, 0, c.width, c.height);
+        const c0w = c.width, c0h = c.height;
+        let d = null; try { d = detectarDocumento(cv, c); } catch(e) {} finally { c.width = c.height = 0; }
+        if (cerrado || tocado) return;
+        // Si lo detectado cubre casi toda la imagen (pantallazo o foto ya encuadrada), no se propone recorte
+        if (d) { let a = 0; for (let i = 0; i < 4; i++) a += d[i].x*d[(i+1)%4].y - d[(i+1)%4].x*d[i].y; if (Math.abs(a)/2 > c0w*c0h*0.85) { msg.textContent = 'La foto ya está encuadrada · ajusta si hace falta'; return; } }
+        if (d) { const cx = d.reduce((a,p) => a+p.x, 0)/4, cy = d.reduce((a,p) => a+p.y, 0)/4; q = d.map(p => ({ x: (cx + (p.x-cx)*0.99)/k, y: (cy + (p.y-cy)*0.99)/k })); pintar(); msg.textContent = 'Bordes detectados · ajusta si hace falta'; }
+        else msg.textContent = 'No encontré los bordes: arrastra las esquinas o usa la foto completa';
+      }).catch(() => { if (!cerrado) msg.textContent = 'Arrastra las esquinas al borde del soporte'; });
+    }
+  });
+}
+
 const IA_MIME = /^(image\/(jpeg|png|gif|webp)|application\/pdf)$/;
 function quitarMarcasIA(){ document.querySelectorAll('#fMov .ia').forEach(x => x.classList.remove('ia')); }
 async function leerSoporteUI(file){
