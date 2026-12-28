@@ -224,6 +224,7 @@ textarea{min-height:70px;resize:vertical}
 .scan-chk{display:flex;align-items:center;gap:8px;font-size:.85rem}.scan-bots{display:flex;gap:8px;flex-wrap:wrap}
 .scan .btn{text-transform:none;letter-spacing:0;font-size:.9rem}.scan .btn.sec{background:transparent;color:#fff;border-color:rgba(255,255,255,.4)}.scan #scOk{background:var(--sage);color:#fff;border-color:var(--sage)}
 .scan-prev{position:absolute;inset:0;background:#1d1d1d;display:flex;flex-direction:column}.scan-prev .scan-area{display:flex;align-items:center;justify-content:center}.scan-prev img{max-width:100%;max-height:100%;object-fit:contain;background:#fff}
+@media(max-width:700px){#dsTabla tr:first-child{display:none}#dsTabla tr{display:block;padding:10px 0;border-bottom:1px solid var(--line)}#dsTabla td{display:block;border:0;padding:3px 0;text-align:left!important;min-width:0!important}}
 .scan-chk input{width:auto;margin:0;accent-color:var(--sage)}.scan-chk{margin:0;text-transform:none;letter-spacing:0;color:#fff}
 .sem-ley{display:flex;gap:8px;flex-wrap:wrap;margin:4px 0 14px}
 .sem-ley .sem{cursor:pointer;border:1.5px solid transparent;font-family:inherit}.sem-ley .sem.on{border-color:currentColor}.sem-ley .sem.off{opacity:.45}
@@ -570,6 +571,12 @@ textarea{min-height:70px;resize:vertical}
         <div class="card" style="margin-top:14px"><h3 class="tit-card">Comisión de administración por propiedad</h3><div class="tabla-wrap" id="gCom"></div></div>
       </section>
 
+      <!-- DASHBOARD -->
+      <section id="m-dash" class="oculto">
+        <div class="herr"><span class="eti" id="dsFecha" style="text-transform:none;letter-spacing:0"></span><button class="btn sec chico" id="dsAct" type="button">Actualizar</button></div>
+        <div id="dsCuerpo"></div>
+      </section>
+
       <!-- PRESUPUESTOS -->
       <section id="m-ppto" class="oculto">
         <div class="herr"><select id="ppProp"></select><button class="btn sec chico" id="ppAct" type="button">Actualizar</button></div>
@@ -625,6 +632,7 @@ const ICON = {
   liquida:'<path d="M4 4h16v16H4z"/><path d="M8 9h8M8 13h5M15 16l2 2 3-4"/>',
   pyg:'<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',
   pricing:'<path d="M20 12l-8 8-9-9V3h8z"/><circle cx="7.5" cy="7.5" r="1.5"/>',
+  dash:'<path d="M3 13h8V3H3zM13 21h8V11h-8zM3 21h8v-6H3zM13 3v6h8V3z"/>',
   aseo:'<path d="M14 3l-4 9"/><path d="M6 12h10l2 9H4z"/><path d="M9 16v5M13 16v5"/>',
   honor:'<circle cx="12" cy="8" r="4"/><path d="M5 21c0-3.9 3.1-7 7-7s7 3.1 7 7"/>',
   ppto:'<circle cx="12" cy="12" r="9"/><path d="M12 3v9l6 4"/>',
@@ -638,6 +646,7 @@ function ic(n){ return '<svg class="ic" viewBox="0 0 24 24">'+(ICON[n]||'')+'</s
 const MODULOS = [
   { id:'panel', sec:'General', t:'Panel de control', i:'panel', todos:true },
   { id:'bandeja', sec:'General', t:'Bandeja', i:'bandeja', todos:true },
+  { id:'dashboard', sec:'General', t:'Dashboard', i:'dash' },
   { id:'movimientos', sec:'Operación', t:'Movimientos', i:'mov', todos:true },
   { id:'reservas', sec:'Operación', t:'Reservas', i:'reservas', todos:true },
   { id:'aseos', sec:'Operación', t:'Aseos', i:'aseo', todos:true },
@@ -656,7 +665,7 @@ const MODULOS = [
   { id:'marketing', sec:'Estrategia', t:'Marketing', i:'mkt', fase:'Siguiente etapa', d:'Inversión en pauta, origen de reservas y clientes, y retorno por canal.' },
   { id:'configuracion', sec:'Configuración', t:'Usuarios y listas', i:'ajustes', fase:'Fase 2', d:'Usuarios y roles, categorías, cuentas y listas del sistema.' }
 ];
-const VISTA = { panel:'m-panel', bandeja:'m-bandeja', movimientos:'m-movimientos', reservas:'m-reservas', propiedades:'m-propiedades', propietarios:'m-propietarios', contratos:'m-contratos', servicios:'m-servicios', clientes:'m-clientes', caja:'m-caja', liquidaciones:'m-liquidaciones', pyg:'m-pyg', presupuestos:'m-ppto', pricing:'m-pricing', proyecciones:'m-proy', aseos:'m-aseos' };
+const VISTA = { panel:'m-panel', bandeja:'m-bandeja', movimientos:'m-movimientos', reservas:'m-reservas', propiedades:'m-propiedades', propietarios:'m-propietarios', contratos:'m-contratos', servicios:'m-servicios', clientes:'m-clientes', caja:'m-caja', liquidaciones:'m-liquidaciones', pyg:'m-pyg', dashboard:'m-dash', presupuestos:'m-ppto', pricing:'m-pricing', proyecciones:'m-proy', aseos:'m-aseos' };
 const DIRECTORIO = ['propiedades','propietarios','contratos','servicios','clientes'];
 
 const LS = { tok:'blumos_tok', ses:'blumos_ses', cat:'blumos_cat2', lista:'blumos_lista_', bandeja:'blumos_bandeja', panel:'blumos_panel', res:'blumos_res_' };
@@ -766,6 +775,7 @@ function ir(id, sub){
   if (m.id==='caja') cargarCaja();
   if (m.id==='liquidaciones') cargarLiquidaciones(true);
   if (m.id==='pyg') cargarPyg();
+  if (m.id==='dashboard') cargarDash();
   if (m.id==='presupuestos') cargarPpto();
   if (m.id==='pricing') cargarPricing();
   if (m.id==='proyecciones') cargarProy();
@@ -3066,7 +3076,8 @@ const mdaysP=m=>Array.from({length:diasMes(m)},(_,i)=>m+'-'+String(i+1).padStart
 /* ───── Seguimiento diario (cumplimiento, ritmo, mercado y plan de acción) ───── */
 function congelarMes(p, m){
   const d=datosT(), c=d.props[p.osId]; if (!c) { const x=presMes(p,m,true); return { bruto:x.bruto, neto:x.neto, n:x.n, occ:x.occ, at:RV.T }; }
-  c.cong=c.cong||{}; if (!c.cong[m]) { const x=presMes(p,m,true); c.cong[m]={ bruto:Math.round(x.bruto), neto:Math.round(x.neto), n:Math.round(x.n), occ:+x.occ.toFixed(3), at:RV.T }; guardarT(d).catch(()=>{}); }
+  c.cong=c.cong||{}; if (!c.cong[m] && COSTOS && COSTOS.error) { const x=presMes(p,m,true); return { bruto:x.bruto, neto:x.neto, n:x.n, occ:x.occ, at:RV.T, provisional:true }; }   // sin costos reales no se fija el mes
+  if (!c.cong[m]) { const x=presMes(p,m,true); c.cong[m]={ bruto:Math.round(x.bruto), neto:Math.round(x.neto), n:Math.round(x.n), occ:+x.occ.toFixed(3), at:RV.T }; guardarT(d).catch(()=>{}); }
   return c.cong[m];
 }
 function seguimiento(p){
@@ -3075,7 +3086,7 @@ function seguimiento(p){
   const esperado=libres.reduce((a,r)=>a+r.price*RV.pday(p,r.d,r)*k,0), cierre=real.v+esperado, falta=Math.max(0,pres.neto-real.v);
   const tarLibre=libres.length? libres.reduce((a,r)=>a+r.price,0)/libres.length*k : 0, nNec=tarLibre? Math.ceil(falta/tarLibre) : 0;
   const cum=pres.neto? real.v/pres.neto : null, occR=real.n/dias, occObj=RV.occM(p,m);
-  const est = cum>=1 ? ['Meta cumplida','v'] : cierre>=pres.neto*0.97 ? ['En camino','v'] : (nNec<=libres.length ? ['En riesgo','x'] : ['No alcanza','x']);
+  const est = cum>=1 ? ['Meta cumplida','v'] : cierre>=pres.neto*0.97 ? ['En camino','v'] : (libres.length && nNec<=libres.length ? ['En riesgo','x'] : ['No alcanza','x']);   // sin noches libres ya no se puede recuperar
   // mercado próximos 14 días
   const d14=Array.from({length:14},(_,i)=>RV.addDays(RV.T,i)).map(d=>RV.rec(p,d));
   let ck=0,un=0; const pr=[]; d14.forEach(r=>{ ck+=r.mk.checked||0; un+=r.mk.un||0; if (r.mk.rate&&!r.mk.sim) pr.push(r.mk.rate); });
@@ -3094,7 +3105,7 @@ function seguimiento(p){
   if (llenas.length) acc.push(['El mercado se está llenando: sube estas noches', llenas.slice(0,5).map(r=>fecha(r)+' '+cop(r.price)+' ('+r.mk.un+'/'+r.mk.checked+' referentes llenos)').join(' · ')]);
   if (A && A.mkMed && mkMed && mkMed < A.mkMed*0.95) acc.push(['El mercado bajó precios','La mediana de tus referentes pasó de '+cop(A.mkMed)+' a '+cop(mkMed)+'. Revisa las noches libres entre semana; tu tarifa ya se ajustó y nunca baja de '+cop(p.auto.floor)+'.']);
   if (A && A.mkOcc!=null && mkOcc!=null && mkOcc < A.mkOcc-0.10) acc.push(['La demanda del mercado bajó','Ocupación de tus referentes: '+pctS(A.mkOcc)+' → '+pctS(mkOcc)+'. Prioriza vender noches cercanas antes que subir precio.']);
-  if (est[0]==='No alcanza') acc.unshift(['Este mes no alcanza el presupuesto','Faltan '+cop(falta)+' netos y solo quedan '+libres.length+' noches libres. Vende esas noches al precio del mercado (sin bajar de '+cop(p.auto.floor)+') y asegura desde ya las fechas fuertes del próximo mes para compensar.']);
+  if (est[0]==='No alcanza') acc.unshift(['Este mes no alcanza el presupuesto', libres.length ? 'Faltan '+cop(falta)+' netos y solo quedan '+libres.length+' noches libres. Vende esas noches al precio del mercado (sin bajar de '+cop(p.auto.floor)+') y asegura desde ya las fechas fuertes del próximo mes para compensar.' : 'Faltan '+cop(falta)+' netos y ya no quedan noches libres este mes. Concéntrate en asegurar las fechas fuertes del próximo mes.']);
   else if (est[0]==='En riesgo') acc.unshift(['En riesgo: necesitas '+nNec+' de '+libres.length+' noches libres','Publica las noches libres del mes al precio sugerido, permite 1 noche entre semana y revisa mañana el avance.']);
   /* ritmo de reservas del próximo mes (pickup) */
   { const m2=RV.addMonths(m,1), d2=diasMes(m2), faltanDias=Math.round((pISO(m2+'-01')-pISO(RV.T))/864e5), r2=realMes(p.osId,m2), obj2=RV.occM(p,m2)*d2, esperado2=obj2*(faltanDias<=7?0.45:faltanDias<=15?0.3:faltanDias<=30?0.2:0.1);
@@ -3525,6 +3536,43 @@ sincronizar=async function(forzar){ const r=await _sincronizarBase(forzar); try 
   return r; };
 
 
+
+/* ═════════ Dashboard: presupuesto, cumplimiento, ocupación y acción recomendada por propiedad (mes en curso) ═════════ */
+async function cargarDash(forzar){
+  const C=$('dsCuerpo'); if (!rev||forzar) C.innerHTML=esqueleto(3);
+  $('dsAct').onclick=()=>cargarDash(true);
+  try { await cargarRev(forzar); } catch(e){ return avisoRev(C, e); }
+  pintarDash();
+}
+function pintarDash(){
+  const C=$('dsCuerpo'), pares=propsRC().map(os => ({ os, rv:revDe(os) }));
+  const con=pares.filter(x=>x.rv), sin=pares.filter(x=>!x.rv);
+  if (!con.length) { C.innerHTML=avisoGhHtml()+'<div class="card"><div class="vacio">Ninguna propiedad tiene costos y referentes todavía. Complétalos en Pricing → Referentes y costos.</div></div>'; return; }
+  const ORD={ 'No alcanza':0, 'En riesgo':1, 'En camino':2, 'Meta cumplida':3 };
+  const filas=con.map(x => ({ os:x.os, rv:x.rv, S:seguimiento(x.rv) })).sort((a,b)=>(ORD[a.S.est[0]]??9)-(ORD[b.S.est[0]]??9) || (a.S.cum||0)-(b.S.cum||0));
+  const S0=filas[0].S, T=k=>filas.reduce((a,f)=>a+k(f.S),0);
+  const ppto=T(S=>S.pres.neto||0), real=T(S=>S.real.v||0), noches=T(S=>S.real.n||0), dias=T(S=>S.dias), obj=T(S=>S.occObj*S.dias), cierre=T(S=>S.cierre||0);
+  const riesgo=filas.filter(f=>f.S.est[1]==='x').length;
+  $('dsFecha').textContent=capM(S0.m)+' · día '+S0.dia+' de '+S0.dias+' ('+pctS(S0.dp)+' del mes)';
+  const barra=(a,ritmo)=>'<div style="position:relative;height:6px;border-radius:4px;background:var(--cream2);margin-top:6px;overflow:hidden"><div style="height:100%;width:'+Math.min(100,Math.round((a||0)*100))+'%;background:'+(a>=1?'var(--sage)':a>=ritmo-0.10?'var(--terra)':'var(--red)')+'"></div>'+
+    '<div title="Ritmo del mes" style="position:absolute;top:-2px;bottom:-2px;left:'+Math.min(100,Math.round(ritmo*100))+'%;width:2px;background:var(--ink);opacity:.5"></div></div>';
+  let h=avisoGhHtml()+'<div class="kpis">'+
+    '<div class="kpi"><div class="eti">Presupuesto del mes</div><div class="v">'+cop(ppto)+'</div><div class="h">Neto de Airbnb · '+filas.length+' propiedades</div></div>'+
+    '<div class="kpi"><div class="eti">Cumplimiento</div><div class="v '+(real>=ppto?'verde':'')+'">'+pctS(ppto?real/ppto:null)+'</div><div class="h">'+cop(real)+' reservado · cierre proyectado '+cop(cierre)+'</div>'+barra(ppto?real/ppto:0, S0.dp)+'</div>'+
+    '<div class="kpi"><div class="eti">Ocupación</div><div class="v">'+pctS(dias?noches/dias:null)+'</div><div class="h">'+noches+' de '+dias+' noches · objetivo '+pctS(dias?obj/dias:null)+'</div></div>'+
+    '<div class="kpi"><div class="eti">Requieren acción</div><div class="v '+(riesgo?'terra':'verde')+'">'+riesgo+'</div><div class="h">'+(riesgo?'en riesgo o que no alcanzan':'ninguna en riesgo')+'</div></div></div>'+
+    '<div class="card"><div class="tabla-wrap"><table class="tabla" id="dsTabla"><tr><th>Propiedad</th><th class="num-r">Presupuesto</th><th>Cumplimiento</th><th>Ocupación</th><th>Acción recomendada</th></tr>'+
+    filas.map(f => { const S=f.S, a=S.acc[0]||['—',''];
+      return '<tr class="click" data-p="'+esc(f.os.id)+'"><td><b>'+esc(f.os.nombre)+'</b><div style="margin-top:4px"><span class="chip '+(S.est[1]==='v'?'v':'x')+'">'+esc(S.est[0])+'</span></div></td>'+
+        '<td class="num-r"><b>'+cop(S.pres.neto||0)+'</b><div class="eti">neto del mes</div></td>'+
+        '<td style="min-width:150px"><b>'+pctS(S.cum)+'</b> · '+cop(S.real.v)+'<div class="eti" style="text-transform:none;letter-spacing:0">'+(S.falta>0?'faltan '+cop(S.falta):'meta cumplida')+' · cierre '+cop(S.cierre)+'</div>'+barra(S.cum||0, S.dp)+'</td>'+
+        '<td style="min-width:130px"><b>'+pctS(S.occR)+'</b> · '+S.real.n+' de '+S.dias+' noches<div class="eti" style="text-transform:none;letter-spacing:0">objetivo '+pctS(S.occObj)+' · '+S.libres+' libres</div>'+barra(S.occObj?S.occR/S.occObj:0, S.dp)+'</td>'+
+        '<td><b>'+esc(a[0])+'</b><div class="eti" style="text-transform:none;letter-spacing:0;line-height:1.45;margin-top:2px">'+esc(String(a[1]||'').slice(0,220))+(String(a[1]||'').length>220?'…':'')+'</div>'+(S.acc.length>1?'<div class="eti" style="margin-top:4px">+'+(S.acc.length-1)+' '+(S.acc.length>2?'acciones':'acción').replace(/^/,'')+' más en Presupuestos</div>':'')+'</td></tr>'; }).join('')+
+    '</table></div><p class="nota-p">Presupuesto: el neto fijado al empezar el mes. Cumplimiento: neto de las reservas con noches en el mes. La línea en cada barra marca el ritmo del mes. Toca una propiedad para ver su seguimiento completo.</p></div>'+
+    (sin.length?'<div class="card" style="margin-top:14px"><p class="nota-p" style="margin:0">Sin costos ni referentes (no entran al dashboard): '+sin.map(x=>esc(x.os.nombre)).join(', ')+'. Complétalos en Pricing → Referentes y costos.</p></div>':'');
+  C.innerHTML=h;
+  C.querySelectorAll('tr[data-p]').forEach(r => r.onclick=()=>{ lsSet('blum_ppto_sel', r.dataset.p); const sel=$('ppProp'); if (sel) sel.value=r.dataset.p; ir('presupuestos'); });
+}
 </script>
 </body>
 </html>
