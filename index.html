@@ -3544,6 +3544,12 @@ async function cargarDash(forzar){
   try { await cargarRev(forzar); } catch(e){ return avisoRev(C, e); }
   pintarDash();
 }
+/* Del mes: lo ya hospedado (hasta ayer) y lo confirmado por llegar (desde hoy) */
+function porLlegarMes(osId, m){
+  const hoyS=hoy(), de=m+'-01', ha=m+'-'+String(diasMes(m)).padStart(2,'0'), desde=hoyS>de?hoyS:de; let n=0, v=0;
+  if (desde<=ha) (resPlan||[]).forEach(r => { if (r.propiedad_id!==osId) return; const x=nochesEnRango(r,desde,ha); if (!x) return; n+=x; v+=Number(r.neto||0)*x/Math.max(1, Number(r.noches)||x); });
+  return { n, v };
+}
 function pintarDash(){
   // Solo propiedades activas en renta corta (catálogo) y que el directorio también tenga activas
   const inact={}; ((osDir&&osDir.propiedades)||[]).forEach(p => { if (p.activa==='No') inact[p.id]=1; });
@@ -3551,7 +3557,7 @@ function pintarDash(){
   const con=pares.filter(x=>x.rv), sin=pares.filter(x=>!x.rv);
   if (!con.length) { C.innerHTML=avisoGhHtml()+'<div class="card"><div class="vacio">Ninguna propiedad tiene costos y referentes todavía. Complétalos en Pricing → Referentes y costos.</div></div>'; return; }
   const ORD={ 'No alcanza':0, 'En riesgo':1, 'En camino':2, 'Meta cumplida':3 };
-  const filas=con.map(x => ({ os:x.os, rv:x.rv, S:seguimiento(x.rv) })).sort((a,b)=>(ORD[a.S.est[0]]??9)-(ORD[b.S.est[0]]??9) || (a.S.cum||0)-(b.S.cum||0));
+  const filas=con.map(x => ({ os:x.os, rv:x.rv, S:seguimiento(x.rv), L:porLlegarMes(x.os.id, RV.TM) })).sort((a,b)=>(ORD[a.S.est[0]]??9)-(ORD[b.S.est[0]]??9) || (a.S.cum||0)-(b.S.cum||0));
   const S0=filas[0].S, T=k=>filas.reduce((a,f)=>a+k(f.S),0);
   const ppto=T(S=>S.pres.neto||0), real=T(S=>S.real.v||0), noches=T(S=>S.real.n||0), dias=T(S=>S.dias), obj=T(S=>S.occObj*S.dias), cierre=T(S=>S.cierre||0);
   const riesgo=filas.filter(f=>f.S.est[1]==='x').length;
@@ -3567,10 +3573,10 @@ function pintarDash(){
     filas.map(f => { const S=f.S, a=S.acc[0]||['—',''];
       return '<tr class="click" data-p="'+esc(f.os.id)+'"><td><b>'+esc(f.os.nombre)+'</b><div style="margin-top:4px"><span class="chip '+(S.est[1]==='v'?'v':'x')+'">'+esc(S.est[0])+'</span></div></td>'+
         '<td class="num-r"><b>'+cop(S.pres.neto||0)+'</b><div class="eti">neto del mes</div></td>'+
-        '<td style="min-width:150px"><b>'+pctS(S.cum)+'</b> · '+cop(S.real.v)+'<div class="eti" style="text-transform:none;letter-spacing:0">'+(S.falta>0?'faltan '+cop(S.falta):'meta cumplida')+' · cierre '+cop(S.cierre)+'</div>'+barra(S.cum||0, S.dp)+'</td>'+
-        '<td style="min-width:130px"><b>'+pctS(S.occR)+'</b> · '+S.real.n+' de '+S.dias+' noches<div class="eti" style="text-transform:none;letter-spacing:0">objetivo '+pctS(S.occObj)+' · '+S.libres+' libres</div>'+barra(S.occObj?S.occR/S.occObj:0, S.dp)+'</td>'+
+        '<td style="min-width:150px"><b>'+pctS(S.cum)+'</b> · '+cop(S.real.v)+'<div class="eti" style="text-transform:none;letter-spacing:0">'+(f.L.v?cop(S.real.v-f.L.v)+' hospedado + '+cop(f.L.v)+' por llegar · ':'')+(S.falta>0?'faltan '+cop(S.falta):'meta cumplida')+' · cierre '+cop(S.cierre)+'</div>'+barra(S.cum||0, S.dp)+'</td>'+
+        '<td style="min-width:130px"><b>'+pctS(S.occR)+'</b> · '+S.real.n+' de '+S.dias+' noches<div class="eti" style="text-transform:none;letter-spacing:0">'+(f.L.n?f.L.n+' por llegar · ':'')+'objetivo '+pctS(S.occObj)+' · '+S.libres+' libres</div>'+barra(S.occObj?S.occR/S.occObj:0, S.dp)+'</td>'+
         '<td><b>'+esc(a[0])+'</b><div class="eti" style="text-transform:none;letter-spacing:0;line-height:1.45;margin-top:2px">'+esc(String(a[1]||'').slice(0,220))+(String(a[1]||'').length>220?'…':'')+'</div>'+(S.acc.length>1?'<div class="eti" style="margin-top:4px">+'+(S.acc.length-1)+' '+(S.acc.length>2?'acciones':'acción').replace(/^/,'')+' más en Presupuestos</div>':'')+'</td></tr>'; }).join('')+
-    '</table></div><p class="nota-p">Fuente: Reservas de BLÜM OS (sin canceladas). <b>Ocupación</b> = noches reservadas del mes ÷ días del mes; el objetivo sale del modelo de Pricing (70 % a 95 % según temporada e historial). <b>Cumplimiento</b> = neto que paga Airbnb por esas reservas (noches + limpieza, ya sin su comisión), repartido por noche dentro del mes, contra el presupuesto neto fijado al empezar el mes. La línea de cada barra marca el ritmo del mes. Toca una propiedad para ver su seguimiento completo.</p></div>'+
+    '</table></div><p class="nota-p">Fuente: Reservas de BLÜM OS: todas las confirmadas con noches en el mes, las ya hospedadas y las por llegar (sin canceladas). <b>Ocupación</b> = noches reservadas del mes ÷ días del mes; el objetivo sale del modelo de Pricing (70 % a 95 % según temporada e historial). <b>Cumplimiento</b> = neto que paga Airbnb por esas reservas (noches + limpieza, ya sin su comisión), repartido por noche dentro del mes, contra el presupuesto neto fijado al empezar el mes. La línea de cada barra marca el ritmo del mes. Toca una propiedad para ver su seguimiento completo.</p></div>'+
     (sin.length?'<div class="card" style="margin-top:14px"><p class="nota-p" style="margin:0">Sin costos ni referentes (no entran al dashboard): '+sin.map(x=>esc(x.os.nombre)).join(', ')+'. Complétalos en Pricing → Referentes y costos.</p></div>':'');
   C.innerHTML=h;
   C.querySelectorAll('tr[data-p]').forEach(r => r.onclick=()=>{ lsSet('blum_ppto_sel', r.dataset.p); const sel=$('ppProp'); if (sel) sel.value=r.dataset.p; ir('presupuestos'); });
