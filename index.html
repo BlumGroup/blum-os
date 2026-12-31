@@ -1676,7 +1676,7 @@ function pintarReservas(rs){
     if (mes!==mesAct) { if (mesAct) html+='</table>'; mesAct=mes; const d=pISO(r.checkin);
       html+='<div class="mes-tit">'+MESL[d.getMonth()]+' '+d.getFullYear()+'</div><table class="tabla"><tr><th>Propiedad</th><th>Huésped</th><th>Llegada → Salida</th><th class="num-r">Noches</th><th class="num-r">Huéspedes</th><th>Canal</th><th class="num-r">Neto</th><th>Pago</th></tr>'; }
     const conAnio = r.checkin.slice(0,4)!==anioHoy || r.checkout.slice(0,4)!==r.checkin.slice(0,4);
-    html+='<tr class="click'+(r.estado_reserva==='Cancelada'?' cancel':'')+'" data-c="'+esc(r.codigo)+'"><td>'+esc(r.propiedad)+'</td><td>'+esc(r.huesped)+'</td><td class="fechas"><b>'+fechaLarga(r.checkin,conAnio)+'</b> → <b>'+fechaLarga(r.checkout,conAnio)+'</b></td><td class="num-r">'+r.noches+'</td><td class="num-r">'+(r.personas||'<span class="eti">—</span>')+'</td><td>'+esc(r.plataforma)+(r.estado_reserva==='Cancelada'?' · cancelada':'')+(r.estado_reserva==='Modificada'?' · modificada':'')+'</td><td class="num-r">'+cop(r.neto)+'</td><td>'+chipCuadre(r.cuadre)+'</td></tr>';
+    html+='<tr class="click'+(r.estado_reserva==='Cancelada'?' cancel':'')+'" data-c="'+esc(r.codigo)+'"><td>'+esc(r.propiedad)+'</td><td>'+esc(r.huesped)+'</td><td class="fechas"><b>'+fechaLarga(r.checkin,conAnio)+'</b> → <b>'+fechaLarga(r.checkout,conAnio)+'</b></td><td class="num-r">'+r.noches+'</td><td class="num-r">'+(r.personas||'<span class="eti">—</span>')+'</td><td>'+esc(r.plataforma)+(r.estado_reserva==='Cancelada'?' · cancelada':'')+(r.estado_reserva==='Modificada'?' · modificada':'')+(r.estado_reserva==='Cancelada con pago'?' · cancelada con pago':'')+'</td><td class="num-r">'+cop(r.neto)+'</td><td>'+chipCuadre(r.cuadre)+'</td></tr>';
   });
   $('rTabla').innerHTML = html+'</table>';
   $('rTabla').querySelectorAll('tr[data-c]').forEach(t => t.onclick = () => fichaReserva(rs.find(r => r.codigo===t.dataset.c)));
@@ -1736,7 +1736,7 @@ async function fichaReserva(r){
     const acc = [{ t:'Cerrar', sec:true, fn:cerrarModal }];
     if (esAdmin() && R.estado_reserva!=='Cancelada' && P) acc.unshift({ t:'Modificar reserva', fn:() => modificarReservaUI(Object.assign({ propiedad:r.propiedad }, R)) });
     if (esAdmin() && R.estado_reserva!=='Cancelada' && P) acc.unshift({ t: R.valor_fijo_propietario != null ? 'Cambiar valor fijo' : 'Valor fijo al propietario', sec:true, fn:() => valorFijoUI(Object.assign({ propiedad:r.propiedad }, R)) });
-    return modal(R.huesped, '<div class="sub">'+esc(R.codigo)+' · '+esc(R.plataforma)+(R.estado_reserva==='Modificada'?' · modificada':'')+'</div>'+
+    return modal(R.huesped, '<div class="sub">'+esc(R.codigo)+' · '+esc(R.plataforma)+(R.estado_reserva==='Modificada'?' · modificada':'')+(R.estado_reserva==='Cancelada con pago'?' · cancelada con pago':'')+'</div>'+
       dato('Propiedad', esc(r.propiedad))+dato('Llegada', fechaLarga(R.checkin,conAnio))+dato('Salida', fechaLarga(R.checkout,conAnio))+
       dato('Noches', R.noches)+dato('Huéspedes', R.personas||'—')+
       (R.tarifa_noches?dato('Tarifa noches', cop(R.tarifa_noches)):'')+(R.tarifa_aseo?dato('Aseo', cop(R.tarifa_aseo)):'')+
